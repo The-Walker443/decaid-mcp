@@ -143,7 +143,7 @@ After that, delete the `spike-plugin` branch (operator decision, Task 1).
 | 6 | Scale probe | `PUT /shots/decaid-mcp-scale-probe` (nonexistent id), once per plugin load | – | Nothing is stored (404) |
 | 7 | GitHub | Branches `task-3-core`, `main` (fast-forwarded), `stable` (new) pushed. Branch protection on `stable` | – | Intended |
 | 8 | Claude Code local config | MCP server `decaid` added for this project | `claude mcp remove decaid` | **Kept** for the pending acceptance items |
-| 9 | Bean `PROBE-Foto` (`cc4106d1…`) and batch (`52c7d2cf…`), from the 0.2.0 tablet test | Created, photo/icon/frost tests, then "deleted" in Beanie | `DELETE` both | **Still in Decaid**: Beanie's delete only archived the bean (`archived: true`); the batch is not archived. Hard delete pending the operator's go |
+| 9 | Bean `PROBE-Foto` (`cc4106d1…`) and batch (`52c7d2cf…`), from the 0.2.0 tablet test | Created, photo/icon/frost tests, then "deleted" in Beanie | `DELETE` both | Deleted (404) with the operator's go; Beanie's delete had only archived the bean. The test had left the workflow on the PROBE batch: restored to the batch of the last real shot (`b3a6e0d7…`, Yirga Santos Decaf / Coffee Circle), grind, dose and yield unchanged |
 
 No real bean, batch or profile was written. The only real shot written is
 item 5, with the operator's approval.
