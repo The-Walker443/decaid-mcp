@@ -1,0 +1,1167 @@
+[
+ {
+  "id": "profile:59036f8846b1ed3b4255",
+  "profile": {
+   "version": "2",
+   "title": "D-Flow / default",
+   "notes": "A simple to use profiling system By Damian Brakel\n        D-Flow's Default profile is provided as an example profile for you to get started in creating your own",
+   "author": "Damian",
+   "beverage_type": "espresso",
+   "steps": [
+    {
+     "name": "Filling",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 1.5
+     },
+     "volume": 100,
+     "seconds": 25,
+     "weight": 5,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 3,
+     "limiter": {
+      "value": 0,
+      "range": 0.2
+     }
+    },
+    {
+     "name": "Infusing",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 100,
+     "seconds": 60,
+     "weight": 4,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 3,
+     "limiter": {
+      "value": 0,
+      "range": 0.2
+     }
+    },
+    {
+     "name": "Pouring",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 127,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "flow": 1.7,
+     "limiter": {
+      "value": 8.5,
+      "range": 0.2
+     }
+    }
+   ],
+   "target_volume": 0,
+   "target_weight": 50,
+   "target_volume_count_start": 2,
+   "tank_temperature": 0
+  },
+  "metadataHash": "6bfbb2bd9541b69e77e37902cc2f29929ec9b368d0fbec0a5d3bdb38f9cb3331",
+  "compoundHash": "9e0688d9bee39dd80eb125f0cb4f51d4aa8e84972e0d1b105a52ea29f8e940d3",
+  "parentId": null,
+  "visibility": "visible",
+  "isDefault": true,
+  "createdAt": "2026-08-30T17:36:55.993348",
+  "updatedAt": "2026-08-30T17:36:55.993348",
+  "metadata": {
+   "source": "bundled",
+   "filename": "D-Flow____default.json"
+  }
+ },
+ {
+  "id": "profile:7438cb7266f60558b48f",
+  "profile": {
+   "version": "2",
+   "title": "Blooming Espresso",
+   "notes": "This technique causes a furor when Rao first published it.  His extraction of 24% is 2% higher than what is usually attainable with only the very best grinders, yet Rao did it with an inexpensive home grinder.  This technique is especially appropriate for lightly roasted, complex and expensive coffee beans.  If you have a bluetooth scale, you can keep track of how much dripping into the cup there is before the ramp stage.  8 grams of total dripping, within 2 grams, seems to give the best tasting results. Try adusting your grind and dose to get that amount of dripping, and see if you like how it tastes.",
+   "author": "Decent",
+   "beverage_type": "espresso",
+   "steps": [
+    {
+     "name": "preinfusion start",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": null,
+     "volume": 500,
+     "seconds": 2,
+     "weight": 0,
+     "temperature": 97.5,
+     "sensor": "coffee",
+     "flow": 4,
+     "limiter": {
+      "value": 0,
+      "range": 0.6
+     }
+    },
+    {
+     "name": "preinfusion",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 4
+     },
+     "volume": 500,
+     "seconds": 23,
+     "weight": 0,
+     "temperature": 97.5,
+     "sensor": "coffee",
+     "flow": 4,
+     "limiter": null
+    },
+    {
+     "name": "pause",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": null,
+     "volume": 500,
+     "seconds": 30,
+     "weight": 0,
+     "temperature": 90,
+     "sensor": "coffee",
+     "flow": 0,
+     "limiter": null
+    },
+    {
+     "name": "ramp",
+     "pump": "flow",
+     "transition": "smooth",
+     "exit": null,
+     "volume": 500,
+     "seconds": 5,
+     "weight": 0,
+     "temperature": 92,
+     "sensor": "coffee",
+     "flow": 2.2,
+     "limiter": null
+    },
+    {
+     "name": "flat flow",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": null,
+     "volume": 500,
+     "seconds": 20,
+     "weight": 0,
+     "temperature": 92,
+     "sensor": "coffee",
+     "flow": 2.2,
+     "limiter": {
+      "value": 8.6,
+      "range": 0.6
+     }
+    },
+    {
+     "name": "reset temperature",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": null,
+     "volume": 500,
+     "seconds": 1,
+     "weight": 0,
+     "temperature": 98,
+     "sensor": "coffee",
+     "flow": 0,
+     "limiter": null
+    }
+   ],
+   "target_volume": 0,
+   "target_weight": 60,
+   "target_volume_count_start": 2,
+   "tank_temperature": 0
+  },
+  "metadataHash": "22e0104667a7907ea21d25abaec85e94e1c15404bd049ea216767f56add227dd",
+  "compoundHash": "bbea4ff19127b1a2a7c8a8a436d378d8e3ff41ab3925f06de1f10abb1516c2dd",
+  "parentId": null,
+  "visibility": "visible",
+  "isDefault": true,
+  "createdAt": "2026-08-30T17:36:55.972242",
+  "updatedAt": "2026-08-30T17:36:55.972242",
+  "metadata": {
+   "source": "bundled",
+   "filename": "Blooming_espresso.json"
+  }
+ },
+ {
+  "id": "profile:f1b836e535b0b57f44a2",
+  "profile": {
+   "version": "2",
+   "title": "Best overall pressure profile",
+   "notes": "We recommend this pressure profile as the most likely to produce a good espresso in the most varied number of cases.  The decreasing pressure will help reduce acidity.",
+   "author": "Decent",
+   "beverage_type": "espresso",
+   "steps": [
+    {
+     "name": "preinfusion temp boost",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 4
+     },
+     "volume": 0,
+     "seconds": 2,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "flow": 8,
+     "limiter": null
+    },
+    {
+     "name": "preinfusion",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 4
+     },
+     "volume": 0,
+     "seconds": 18,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "flow": 8,
+     "limiter": null
+    },
+    {
+     "name": "forced rise without limit",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 3,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 8.4,
+     "limiter": null
+    },
+    {
+     "name": "rise and hold",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 7,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 8.4,
+     "limiter": {
+      "value": 3.5,
+      "range": 1
+     }
+    },
+    {
+     "name": "decline",
+     "pump": "pressure",
+     "transition": "smooth",
+     "exit": null,
+     "volume": 0,
+     "seconds": 30,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 6,
+     "limiter": {
+      "value": 3.5,
+      "range": 1
+     }
+    }
+   ],
+   "target_volume": 36,
+   "target_weight": 36,
+   "target_volume_count_start": 2,
+   "tank_temperature": 0
+  },
+  "metadataHash": "35282ad36baa117d4a69abc143035bfcf01bb7b2c9ba05ec2d30f7575ee3f5cd",
+  "compoundHash": "38b66cd00b0024cd62855b2a033b0a498eed111bc8e7d07cbc51c1f8fac97af5",
+  "parentId": null,
+  "visibility": "visible",
+  "isDefault": true,
+  "createdAt": "2026-11-24T08:48:41.334408",
+  "updatedAt": "2026-11-24T08:48:41.334408",
+  "metadata": {
+   "source": "bundled",
+   "filename": "Best_overall_pressure_profile.json"
+  }
+ },
+ {
+  "id": "profile:d497504d1363b7e568d0",
+  "profile": {
+   "version": "2",
+   "title": "Cleaning/Forward Flush x5",
+   "notes": "A convenient way to 5 times flush and clean your group head.  (1) Put a blind basket in your portafilter  (2) Put 3g (1/2 teaspoon) of espresso machine detergent in the blind basket  (3) Run this profile  (4) When it is done, remove the portafilter off Flush the DE1 until the water goes clear  (5) Put the portafilter back without detergent and run this profile again  (6) Finally, run FLUSH for 20 seconds.",
+   "author": "Decent",
+   "beverage_type": "cleaning",
+   "steps": [
+    {
+     "name": "Pressure rise 1",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 500,
+     "seconds": 20,
+     "weight": 0,
+     "temperature": 85,
+     "sensor": "coffee",
+     "pressure": 9.999999999999993,
+     "limiter": {
+      "value": 0,
+      "range": 0.6
+     }
+    },
+    {
+     "name": "Pause 1",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 500,
+     "seconds": 15,
+     "weight": 0,
+     "temperature": 85,
+     "sensor": "coffee",
+     "pressure": 0,
+     "limiter": {
+      "value": 0,
+      "range": 0.6
+     }
+    },
+    {
+     "name": "Pressure rise 2",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 500,
+     "seconds": 15,
+     "weight": 0,
+     "temperature": 85,
+     "sensor": "coffee",
+     "pressure": 9.999999999999993,
+     "limiter": {
+      "value": 0,
+      "range": 0.6
+     }
+    },
+    {
+     "name": "Pause 2",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 500,
+     "seconds": 15,
+     "weight": 0,
+     "temperature": 85,
+     "sensor": "coffee",
+     "pressure": -3.885780586188048e-16,
+     "limiter": {
+      "value": 0,
+      "range": 0.6
+     }
+    },
+    {
+     "name": "Pressure rise 3",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 500,
+     "seconds": 15,
+     "weight": 0,
+     "temperature": 85,
+     "sensor": "coffee",
+     "pressure": 9.999999999999993,
+     "limiter": {
+      "value": 0,
+      "range": 0.6
+     }
+    },
+    {
+     "name": "Pause 3",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 500,
+     "seconds": 15,
+     "weight": 0,
+     "temperature": 85,
+     "sensor": "coffee",
+     "pressure": -5.717648576819556e-15,
+     "limiter": {
+      "value": 0,
+      "range": 0.6
+     }
+    },
+    {
+     "name": "Pressure rise 4",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 500,
+     "seconds": 15,
+     "weight": 0,
+     "temperature": 85,
+     "sensor": "coffee",
+     "pressure": 9.999999999999993,
+     "limiter": {
+      "value": 0,
+      "range": 0.6
+     }
+    },
+    {
+     "name": "Pause 4",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 500,
+     "seconds": 15,
+     "weight": 0,
+     "temperature": 85,
+     "sensor": "coffee",
+     "pressure": -5.717648576819556e-15,
+     "limiter": {
+      "value": 0,
+      "range": 0.6
+     }
+    },
+    {
+     "name": "Pressure rise 5",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 500,
+     "seconds": 15,
+     "weight": 0,
+     "temperature": 85,
+     "sensor": "coffee",
+     "pressure": 9.999999999999993,
+     "limiter": {
+      "value": 0,
+      "range": 0.6
+     }
+    }
+   ],
+   "target_volume": 0,
+   "target_weight": 0,
+   "target_volume_count_start": 2,
+   "tank_temperature": 0
+  },
+  "metadataHash": "f85114ff5dfac8e729c0ecf45eb1d427433c43f62cab6ca3f8425ababd209bdf",
+  "compoundHash": "7ca454788f401ed5c8627c5fd5a9ecd2e133ce0eaaa610fa7ee1df4395bee6d4",
+  "parentId": null,
+  "visibility": "visible",
+  "isDefault": true,
+  "createdAt": "2026-08-30T17:36:55.984991",
+  "updatedAt": "2026-08-30T17:36:55.984991",
+  "metadata": {
+   "source": "bundled",
+   "filename": "Cleaning__Forward_Flush_x5_2.json"
+  }
+ },
+ {
+  "id": "profile:a582ef47a76f99f56912",
+  "profile": {
+   "version": "2",
+   "title": "Default",
+   "notes": "This profile is gentle on the coffee puck and not too demanding on the barista.  Produces a very acceptable espresso in a wide variety of settings.",
+   "author": "Decent",
+   "beverage_type": "espresso",
+   "steps": [
+    {
+     "name": "preinfusion temp boost",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 4
+     },
+     "volume": 0,
+     "seconds": 2,
+     "weight": 0,
+     "temperature": 90,
+     "sensor": "coffee",
+     "flow": 8,
+     "limiter": null
+    },
+    {
+     "name": "preinfusion",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 4
+     },
+     "volume": 0,
+     "seconds": 18,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "flow": 8,
+     "limiter": null
+    },
+    {
+     "name": "forced rise without limit",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 3,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 8.6,
+     "limiter": null
+    },
+    {
+     "name": "rise and hold",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 1,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 8.6,
+     "limiter": null
+    },
+    {
+     "name": "forced rise without limit",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 3,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 8.6,
+     "limiter": null
+    },
+    {
+     "name": "decline",
+     "pump": "pressure",
+     "transition": "smooth",
+     "exit": null,
+     "volume": 0,
+     "seconds": 32,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 6,
+     "limiter": null
+    }
+   ],
+   "target_volume": 36,
+   "target_weight": 36,
+   "target_volume_count_start": 2,
+   "tank_temperature": 0
+  },
+  "metadataHash": "b6a8748c6f65575f27548aa46d2c5db3b861b9983b5e558f20c4973b2d6dda0b",
+  "compoundHash": "c16fbae6718cd99d4e2491a0b0fb03709c21c4bcd1641864a815a9c1131517c0",
+  "parentId": null,
+  "visibility": "visible",
+  "isDefault": true,
+  "createdAt": "2026-08-30T17:36:56.027402",
+  "updatedAt": "2026-08-30T17:36:56.027402",
+  "metadata": {
+   "source": "bundled",
+   "filename": "Default1.json"
+  }
+ },
+ {
+  "id": "profile:9e29b204c0cda1a33310",
+  "profile": {
+   "version": "2",
+   "title": "Default",
+   "notes": "This profile is gentle on the coffee puck and not too demanding on the barista.  Produces a very acceptable espresso in a wide variety of settings.",
+   "author": "Decent",
+   "beverage_type": "espresso",
+   "steps": [
+    {
+     "name": "preinfusion temp boost",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 4
+     },
+     "volume": 0,
+     "seconds": 2,
+     "weight": 0,
+     "temperature": 96,
+     "sensor": "coffee",
+     "flow": 8,
+     "limiter": null
+    },
+    {
+     "name": "preinfusion",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 4
+     },
+     "volume": 0,
+     "seconds": 18,
+     "weight": 0,
+     "temperature": 95,
+     "sensor": "coffee",
+     "flow": 8,
+     "limiter": null
+    },
+    {
+     "name": "forced rise without limit",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 3,
+     "weight": 0,
+     "temperature": 95,
+     "sensor": "coffee",
+     "pressure": 8.6,
+     "limiter": null
+    },
+    {
+     "name": "rise and hold",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 1,
+     "weight": 0,
+     "temperature": 95,
+     "sensor": "coffee",
+     "pressure": 8.6,
+     "limiter": null
+    },
+    {
+     "name": "forced rise without limit",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 3,
+     "weight": 0,
+     "temperature": 95,
+     "sensor": "coffee",
+     "pressure": 8.6,
+     "limiter": null
+    },
+    {
+     "name": "decline",
+     "pump": "pressure",
+     "transition": "smooth",
+     "exit": null,
+     "volume": 0,
+     "seconds": 32,
+     "weight": 0,
+     "temperature": 95,
+     "sensor": "coffee",
+     "pressure": 6,
+     "limiter": null
+    }
+   ],
+   "target_volume": 0,
+   "target_weight": 36,
+   "target_volume_count_start": 2,
+   "tank_temperature": 0
+  },
+  "metadataHash": "b6a8748c6f65575f27548aa46d2c5db3b861b9983b5e558f20c4973b2d6dda0b",
+  "compoundHash": "68cf867717b18d69a07ae35c17089153cc69ea4450dcf15b97c45269d237d987",
+  "parentId": "profile:a0f5b133417ec39c899c",
+  "visibility": "visible",
+  "isDefault": false,
+  "createdAt": "2026-09-10T20:14:16.843819",
+  "updatedAt": "2026-09-10T20:14:16.843819",
+  "metadata": null
+ },
+ {
+  "id": "profile:a0f5b133417ec39c899c",
+  "profile": {
+   "version": "2",
+   "title": "Default",
+   "notes": "This profile is gentle on the coffee puck and not too demanding on the barista.  Produces a very acceptable espresso in a wide variety of settings.",
+   "author": "Decent",
+   "beverage_type": "espresso",
+   "steps": [
+    {
+     "name": "preinfusion temp boost",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 4
+     },
+     "volume": 0,
+     "seconds": 2,
+     "weight": 0,
+     "temperature": 90,
+     "sensor": "coffee",
+     "flow": 8,
+     "limiter": null
+    },
+    {
+     "name": "preinfusion",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 4
+     },
+     "volume": 0,
+     "seconds": 18,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "flow": 8,
+     "limiter": null
+    },
+    {
+     "name": "forced rise without limit",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 3,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 8.6,
+     "limiter": null
+    },
+    {
+     "name": "rise and hold",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 1,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 8.6,
+     "limiter": null
+    },
+    {
+     "name": "forced rise without limit",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 3,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 8.6,
+     "limiter": null
+    },
+    {
+     "name": "decline",
+     "pump": "pressure",
+     "transition": "smooth",
+     "exit": null,
+     "volume": 0,
+     "seconds": 32,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 6,
+     "limiter": null
+    }
+   ],
+   "target_volume": 0,
+   "target_weight": 36,
+   "target_volume_count_start": 2,
+   "tank_temperature": 0
+  },
+  "metadataHash": "b6a8748c6f65575f27548aa46d2c5db3b861b9983b5e558f20c4973b2d6dda0b",
+  "compoundHash": "a5ced2eaf0e8d7cec4845573dd33b618dd83c668c13da92a773261b34901c7ec",
+  "parentId": null,
+  "visibility": "hidden",
+  "isDefault": false,
+  "createdAt": "2026-08-30T17:39:29.368767",
+  "updatedAt": "2026-09-10T20:14:16.914337",
+  "metadata": {
+   "grinderSetting": "2.70",
+   "brewTemperature": 92
+  }
+ },
+ {
+  "id": "profile:198546fc983546de03b7",
+  "profile": {
+   "version": "2",
+   "title": "D-Flow",
+   "notes": "A simple to use profiling system By Damian Brakel\n        D-Flow's Default profile is provided as an example profile for you to get started in creating your own",
+   "author": "Damian.",
+   "beverage_type": "espresso",
+   "steps": [
+    {
+     "name": "Filling",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 1.5
+     },
+     "volume": 100,
+     "seconds": 25,
+     "weight": 5,
+     "temperature": 88.5,
+     "sensor": "coffee",
+     "pressure": 3,
+     "limiter": null
+    },
+    {
+     "name": "Infusing",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 100,
+     "seconds": 60,
+     "weight": 4,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 3,
+     "limiter": null
+    },
+    {
+     "name": "Pouring",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 127,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "flow": 1.7,
+     "limiter": {
+      "value": 8.5,
+      "range": 0.2
+     }
+    }
+   ],
+   "target_volume": 0,
+   "target_weight": 50,
+   "target_volume_count_start": 2,
+   "tank_temperature": 0
+  },
+  "metadataHash": "364474f2f03e66386ea72e91386914943ce7871530974505639f859ccd06ab21",
+  "compoundHash": "56ca7508159e8d538d87bce33a83efb38ccab494929160a0a23d45c2a119b1b9",
+  "parentId": "profile:59036f8846b1ed3b4255",
+  "visibility": "visible",
+  "isDefault": false,
+  "createdAt": "2026-08-31T10:58:12.704242",
+  "updatedAt": "2026-09-26T09:03:55.637727",
+  "metadata": {
+   "brewTemperature": 90.5
+  }
+ },
+ {
+  "id": "profile:b7a51c7fb9d1a6284e2f",
+  "profile": {
+   "version": "2",
+   "title": "D-Flow",
+   "notes": "A simple to use profiling system By Damian Brakel\n        D-Flow's Default profile is provided as an example profile for you to get started in creating your own",
+   "author": "Damian.",
+   "beverage_type": "espresso",
+   "steps": [
+    {
+     "name": "Filling",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 1.5
+     },
+     "volume": 100,
+     "seconds": 25,
+     "weight": 4,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 3,
+     "limiter": null
+    },
+    {
+     "name": "Infusing",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 100,
+     "seconds": 60,
+     "weight": 4,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 3,
+     "limiter": {
+      "value": 0,
+      "range": 0.2
+     }
+    },
+    {
+     "name": "Pouring",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 127,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "flow": 1.5,
+     "limiter": {
+      "value": 9,
+      "range": 0.2
+     }
+    }
+   ],
+   "target_volume": 0,
+   "target_weight": 36,
+   "target_volume_count_start": 2,
+   "tank_temperature": 0
+  },
+  "metadataHash": "364474f2f03e66386ea72e91386914943ce7871530974505639f859ccd06ab21",
+  "compoundHash": "d863e9867c163478723388a96eec8994f2e73b83d19203e6abdaee687bd284cf",
+  "parentId": "profile:3ce848da7fa4cb9fe631",
+  "visibility": "hidden",
+  "isDefault": false,
+  "createdAt": "2026-09-26T09:02:35.275277",
+  "updatedAt": "2026-09-26T09:03:55.685902",
+  "metadata": null
+ },
+ {
+  "id": "profile:275a4cb889bbca6093d3",
+  "profile": {
+   "version": "2",
+   "title": "Coffee Circle – Sidamo",
+   "notes": "A simple to use profiling system By Damian Brakel\n        D-Flow's Default profile is provided as an example profile for you to get started in creating your own",
+   "author": "Damian.",
+   "beverage_type": "espresso",
+   "steps": [
+    {
+     "name": "Filling",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 1.5
+     },
+     "volume": 100,
+     "seconds": 25,
+     "weight": 5,
+     "temperature": 95.5,
+     "sensor": "coffee",
+     "pressure": 3,
+     "limiter": null
+    },
+    {
+     "name": "Infusing",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 100,
+     "seconds": 60,
+     "weight": 6,
+     "temperature": 95,
+     "sensor": "coffee",
+     "pressure": 3,
+     "limiter": null
+    },
+    {
+     "name": "Pouring",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 127,
+     "weight": 0,
+     "temperature": 95,
+     "sensor": "coffee",
+     "flow": 1.7,
+     "limiter": {
+      "value": 8.5,
+      "range": 0.2
+     }
+    }
+   ],
+   "target_volume": 0,
+   "target_weight": 36,
+   "target_volume_count_start": 2,
+   "tank_temperature": 0
+  },
+  "metadataHash": "d8967b20506d2211b0c7642998023d26faee55905f592a21f641639152bcc807",
+  "compoundHash": "601939d3596ecff8c306d4f6a3c2f2cfcf24fefb721f6d6bd76481efb49345d8",
+  "parentId": "profile:198546fc983546de03b7",
+  "visibility": "visible",
+  "isDefault": false,
+  "createdAt": "2026-10-26T08:01:06.914366",
+  "updatedAt": "2026-10-26T14:04:58.797684",
+  "metadata": {
+   "createdBy": "decentespresso-mcp",
+   "clonedFrom": "profile:198546fc983546de03b7"
+  }
+ },
+ {
+  "id": "profile:f15dfa8c3d9ea7dc923e",
+  "profile": {
+   "version": "2",
+   "title": "D-Flow cc Decaf",
+   "notes": "A simple to use profiling system By Damian Brakel\n        D-Flow's Default profile is provided as an example profile for you to get started in creating your own",
+   "author": "Damian.",
+   "beverage_type": "espresso",
+   "steps": [
+    {
+     "name": "Filling",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 1.5
+     },
+     "volume": 100,
+     "seconds": 25,
+     "weight": 5,
+     "temperature": 88.5,
+     "sensor": "coffee",
+     "pressure": 3,
+     "limiter": null
+    },
+    {
+     "name": "Infusing",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 100,
+     "seconds": 60,
+     "weight": 8,
+     "temperature": 88,
+     "sensor": "coffee",
+     "pressure": 3,
+     "limiter": null
+    },
+    {
+     "name": "Pouring",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 127,
+     "weight": 0,
+     "temperature": 88,
+     "sensor": "coffee",
+     "flow": 1.7,
+     "limiter": {
+      "value": 8.5,
+      "range": 0.2
+     }
+    }
+   ],
+   "target_volume": 0,
+   "target_weight": 50,
+   "target_volume_count_start": 2,
+   "tank_temperature": 0
+  },
+  "metadataHash": "a1316bd0236a0a54b6c8e37ffc40764a84cf106a163e3e9592f8207dafc63111",
+  "compoundHash": "5a800896f3bb8500e1848df4254e948599ba92be919b4d89ca12f1bec6743d7c",
+  "parentId": "profile:198546fc983546de03b7",
+  "visibility": "visible",
+  "isDefault": false,
+  "createdAt": "2026-09-28T21:11:39.032805",
+  "updatedAt": "2026-09-28T21:11:47.792153",
+  "metadata": null
+ },
+ {
+  "id": "profile:d4b9ded71006c7d298f8",
+  "profile": {
+   "version": "2",
+   "title": "Coffee Circle – Yirga Santos Decaf",
+   "notes": "A simple to use profiling system By Damian Brakel\n        D-Flow's Default profile is provided as an example profile for you to get started in creating your own",
+   "author": "Damian",
+   "beverage_type": "espresso",
+   "steps": [
+    {
+     "name": "Filling",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": {
+      "type": "pressure",
+      "condition": "over",
+      "value": 1.5
+     },
+     "volume": 100,
+     "seconds": 25,
+     "weight": 5,
+     "temperature": 96,
+     "sensor": "coffee",
+     "pressure": 3,
+     "limiter": null
+    },
+    {
+     "name": "Infusing",
+     "pump": "pressure",
+     "transition": "fast",
+     "exit": null,
+     "volume": 100,
+     "seconds": 60,
+     "weight": 8,
+     "temperature": 96,
+     "sensor": "coffee",
+     "pressure": 3,
+     "limiter": null
+    },
+    {
+     "name": "Pouring",
+     "pump": "flow",
+     "transition": "fast",
+     "exit": null,
+     "volume": 0,
+     "seconds": 127,
+     "weight": 0,
+     "temperature": 96,
+     "sensor": "coffee",
+     "flow": 1.7,
+     "limiter": {
+      "value": 8.5,
+      "range": 0.2
+     }
+    }
+   ],
+   "target_volume": 0,
+   "target_weight": 40,
+   "target_volume_count_start": 2,
+   "tank_temperature": 0
+  },
+  "metadataHash": "c781b5108b8231dfc2c7c7dfc9c234beb49774d727f0e6d72595ac1ae988bede",
+  "compoundHash": "c67c99fb2678368855e343274757475f998458b0391d59c2b1ace41a010c7465",
+  "parentId": "profile:76166932c30d1f2dc6cb",
+  "visibility": "deleted",
+  "isDefault": false,
+  "createdAt": "2026-09-28T19:47:49.419166",
+  "updatedAt": "2026-09-28T21:08:59.019131",
+  "metadata": null
+ }
+]

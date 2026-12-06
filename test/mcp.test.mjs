@@ -68,7 +68,7 @@ test("tools/list carries schemas and annotations", async () => {
     assert.ok(t.description.length > 20, t.name);
   }
   const writes = tools.filter((t) => !t.annotations.readOnlyHint).map((t) => t.name);
-  assert.deepEqual(writes, ["update_shot", "set_workflow", "create_bean", "update_bean", "set_bean_appearance", "create_batch", "update_batch"]);
+  assert.deepEqual(writes, ["update_shot", "set_workflow", "create_bean", "update_bean", "set_bean_appearance", "create_batch", "update_batch", "clone_profile", "update_profile"]);
 });
 
 test("the plugin entry point always answers with a string body", async () => {

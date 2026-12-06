@@ -9,8 +9,8 @@ new control app, records all of it. This plugin runs **inside Decaid** and hands
 that data to Claude (Claude Code, Claude Desktop, claude.ai or any
 [MCP](https://modelcontextprotocol.io) client), so you can just ask: why a shot
 ran sour, how two shots differ, what last month looked like. Claude can also
-write back: rate a shot, adjust the grind, log a new bag or its trip to the
-freezer, give a coffee a photo.
+write back: rate a shot, adjust the grind, pick a profile or tune a copy of it
+for a new bag, log the bag or its trip to the freezer, give a coffee a photo.
 
 No server, no Docker, no database. Decaid is the only store, every answer is
 read live from it, and the plugin installs from GitHub through Decaid's own
@@ -58,11 +58,14 @@ this plugin's `get_shot` returns for that shot. None were typed by hand.
 | `list_beans` | Beans with their batches, roast age and active age (freezer time subtracted), notes, and how Beanie shows them (name, icon, photo); archived ones on request |
 | `get_batch` | One batch with its frost history and latest shots; says when the batch or its bean is archived |
 | `get_workflow` | What is set up right now: dose, yield, grind, batch, profile summary |
+| `list_profiles` | The profiles on the tablet, your own first; which one runs now |
+| `get_profile` | One profile in full (by name, of a shot, or the running one), and what can be tuned on it |
 | `update_shot` | Rating (0-100 or 0-10, detected automatically) and notes |
-| `set_workflow` | Grind setting, target dose, target yield, batch |
+| `set_workflow` | Grind setting, target dose, target yield, batch, and the profile, with confirmation that it reached the machine |
 | `create_bean`, `update_bean` | Beans |
 | `set_bean_appearance` | Beanie's display name, icon and photo of a coffee |
 | `create_batch`, `update_batch` | Batches, including freezing and thawing |
+| `clone_profile`, `update_profile` | A tuned copy of a profile, or a change to your own: brew temperature, stop weight, the main step's pressure or flow |
 
 **Diagnostics per shot:**
 
@@ -82,7 +85,8 @@ and this plugin computes the same numbers (checked by the test suite).
 
 **Not included, by design:**
 
-- selecting or editing profiles;
+- editing a profile beyond brew temperature, stop weight and the main step's
+  setpoint (that belongs in the tablet's editor), and deleting profiles;
 - recipes (use your skin);
 - notifications;
 - an archive outside Decaid;
@@ -200,6 +204,32 @@ Decaid's unauthenticated API answers next to it anyway.
   as a whole, so the plugin merges first.
 - **Workflow batch.** Setting a batch also writes the coffee name and roaster.
   Decaid does not check that a batch exists, so the plugin does.
+- **Profiles.** Selecting copies the whole profile into the workflow, as
+  every skin does; Decaid then uploads it to the DE1 over Bluetooth. That
+  upload has no completion signal in the API, so the plugin watches Decaid's
+  log for up to 6 s and reports `machine.upload`: `confirmed`,
+  `pending_connection` (DE1 off; Decaid uploads when it connects),
+  `failed_retrying` or `unconfirmed`. Start the shot only after
+  `confirmed`, or once the tablet shows the new profile.
+  - Stop-at-weight is the workflow's `targetYield`. A profile's own weight is
+    what a skin proposes when it switches to it; selecting a profile here does
+    not change `targetYield`, and a difference is pointed out.
+  - `clone_profile` and `update_profile` change three things only, the ones
+    whose effect was verified on the machine: brew temperature (the main step
+    lands on it, other steps keep their offsets), the profile's stop weight,
+    and the main step's setpoint (the last step, if it is also the longest).
+    Limits: 80-96 °C, 10-100 g, 10 bar, 8 ml/s.
+  - Decaid's bundled profiles are never changed: clone them. A profile not
+    made by this plugin is changed only with `allow_foreign`, which Claude is
+    told to set only when you named that profile. Nothing is deleted.
+  - Decaid's profile id is a hash of the brewing content: a change gives the
+    profile a new id, and a copy must brew differently, not only carry another
+    name. The plugin checks for an identical profile first, because Decaid
+    answers a duplicate with the existing record and reports success.
+  - Copies keep the values a skin stores with the source (Streamline: dose,
+    yield, grind, brew temperature), and a temperature change updates the
+    skin's brew temperature so the skin does not put the old one back.
+  - A copy for a coffee is named "<roaster> – <bean>" when you give a bean.
 - **Coffee photos** (Beanie 0.3.11 and later). Beanie keeps a coffee's display
   name, icon and photo in the bean's `extras.beanie`, so every batch of it
   looks the same. `set_bean_appearance` writes the same object the way Beanie
@@ -236,7 +266,9 @@ Decaid's unauthenticated API answers next to it anyway.
 - **Skins.** The plugin works with Decaid's own data and does not need any
   skin: Streamline, Beanie or another. Beanie's additions (the frost event
   list, a coffee's name, icon and photo) are written next to Decaid's own
-  fields, in `extras`, and other skins ignore them.
+  fields, in `extras`, and other skins ignore them. Profile selection works
+  the way skins do it (the profile object in the workflow), and a skin's
+  per-profile values are kept.
 - **Limits of Decaid 0.8.6:**
   - requests up to 1 MiB;
   - every call must finish within 30 s (the plugin stops itself at 25 s);

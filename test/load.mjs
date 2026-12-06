@@ -2,6 +2,7 @@
 // over the fixtures for tool tests.
 
 import fs from "node:fs";
+import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -45,7 +46,19 @@ export function fakeDecaid(options = {}) {
     workflow: fixture("workflow.json"),
     machine: options.machine || { timestamp: "2026-09-29T11:00:00.000000", state: { state: "sleeping", substate: "idle" } },
     scaleProbe: options.scaleProbe || { status: 404, body: { error: "Shot not found" } },
+    profiles: new Map(fixture("profiles.json").map((r) => [r.id, r])),
+    // The DE1's connection, and what an upload does: "ok", "fail" or "silent".
+    de1: options.de1 || "connected",
+    upload: options.upload || "ok",
+    log: ["[main] 2026-09-30 11:59:59.000001 INFO App Lifecycle - started"],
   };
+  let logClock = 0;
+  const logLine = (text) => {
+    logClock++;
+    store.log.unshift(`[main] 2026-09-30 12:00:${String(logClock).padStart(2, "0")}.000001 INFO ${text}`);
+  };
+  // T37: the id is a hash of the brewing content (the title is not in it).
+  const profileId = (p) => `profile:${crypto.createHash("sha1").update(I.profileContentKey(p)).digest("hex").slice(0, 20)}`;
   const calls = [];
   let nextId = 1;
   const newId = () => `00000000-0000-4000-8000-${String(nextId++).padStart(12, "0")}`;
@@ -61,11 +74,49 @@ export function fakeDecaid(options = {}) {
     if (method === "GET" && p === "/api/v1/workflow") return [200, store.workflow];
     if (method === "PUT" && p === "/api/v1/workflow") {
       if (body.context) deepMerge(store.workflow.context, body.context);
+      logLine("Webservice - PUT     127.0.0.1 [200] /api/v1/workflow");
+      if (body.profile) {
+        store.workflow.profile = clone(body.profile);
+        // T47: the upload runs afterwards, over Bluetooth, only when connected.
+        if (store.de1 === "connected" && store.upload === "ok") logLine("DE1 - mmr write: tankTemp");
+        if (store.de1 === "connected" && store.upload === "fail") store.log.unshift("[main] 2026-09-30 12:00:59.000001 WARNING DE1 - setProfile failed");
+      }
       return [200, store.workflow];
+    }
+    if (method === "GET" && p === "/api/v1/devices") return [200, [{ name: "DE1", id: "DE:1", state: store.de1, type: "machine", available: store.de1 === "connected" }]];
+    if (method === "GET" && p === "/api/v1/logs") return [200, { __text: store.log.join("\n") }];
+    if (method === "GET" && p === "/api/v1/profiles") {
+      // Like Decaid: includeHidden also returns deleted records.
+      return [200, [...store.profiles.values()].filter((r) => q.get("includeHidden") === "true" || r.visibility === "visible").map(clone)];
+    }
+    if (method === "POST" && p === "/api/v1/profiles") {
+      const id = profileId(body.profile);
+      // T39: existing content answers 201 with the existing record.
+      if (store.profiles.has(id)) return [201, clone(store.profiles.get(id))];
+      const rec = { id, profile: clone(body.profile), parentId: body.parentId || null, visibility: "visible", isDefault: false, metadata: body.metadata ? clone(body.metadata) : null };
+      store.profiles.set(id, rec);
+      return [201, clone(rec)];
+    }
+    if ((m = /^\/api\/v1\/profiles\/([^/]+)$/.exec(p))) {
+      const rec = store.profiles.get(decodeURIComponent(m[1]));
+      if (!rec) return [404, { error: "Profile not found" }];
+      if (method === "GET") return [200, clone(rec)];
+      if (method === "PUT") {
+        const next = Object.assign(clone(rec), body.profile ? { profile: clone(body.profile) } : {}, "metadata" in body ? { metadata: clone(body.metadata) } : {});
+        const id = profileId(next.profile);
+        if (rec.isDefault && id !== rec.id) return [400, { error: "cannot modify default profile" }];
+        if (id !== rec.id && store.profiles.has(id)) return [400, { error: "target ID already exists" }];
+        store.profiles.delete(rec.id);
+        next.id = id;
+        store.profiles.set(id, next);
+        return [200, clone(next)];
+      }
     }
     if (method === "GET" && p === "/api/v1/shots/latest") return [200, meta(store.shots.get(store.order[0]))];
     if (method === "GET" && p === "/api/v1/shots") {
       let ids = store.order;
+      // Legacy ids filter: a plain list, no page (0.9.3).
+      if (q.get("ids")) return [200, ids.filter((id) => q.get("ids").split(",").includes(id)).map((id) => meta(store.shots.get(id)))];
       if (q.get("beanBatchId")) ids = ids.filter((id) => store.shots.get(id).workflow?.context?.beanBatchId === q.get("beanBatchId"));
       const limit = Math.min(100, Number(q.get("limit") || 20));
       const offset = Number(q.get("offset") || 0);
@@ -124,7 +175,7 @@ export function fakeDecaid(options = {}) {
     calls.push({ method, path: url.replace(/^https?:\/\/[^/]+/, ""), body });
     if (options.failFetch) throw new Error("connection refused");
     const [status, json] = route(method, url, body);
-    const text = json === undefined ? "" : JSON.stringify(json);
+    const text = json === undefined ? "" : json && json.__text !== undefined ? json.__text : JSON.stringify(json);
     return { status, text: async () => text };
   }
 

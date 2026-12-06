@@ -1334,8 +1334,8 @@ const RULES = {
     },
     kinds: { targetDoseWeight: "weight", targetYield: "weight", beanBatchId: "id" },
     blocked: {
-      profile: "Profile selection is not part of this plugin.",
-      profileId: "Profile selection is not part of this plugin.",
+      profile: "Select a profile with set_workflow's profile argument (id or title), not inside fields.",
+      profileId: "Select a profile with set_workflow's profile argument (id or title), not inside fields.",
       id: "The identifier of the workflow is immutable.",
       coffeeName: "The coffee name follows from beanBatchId and is written with it (T28).",
       coffeeRoaster: "The roaster follows from beanBatchId and is written with it (T28).",
@@ -1916,6 +1916,261 @@ function finishImage(declared, data) {
   return { dataUrl, mime: sniffed.mime, chars: dataUrl.length, bytes: Math.floor(data.length / 4) * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0), width: sniffed.width, height: sniffed.height, warnings };
 }
 
+// ------------------------------------------------------------ profiles
+//
+// Selecting and tuning profiles, after decentespresso-mcp (profile_forge.py)
+// and what it measured on Decaid:
+//
+// - A profile's id is a hash of its brewing content (T37). A PUT that changes
+//   brewing moves the record to a new id; the old one answers 404. A copy that
+//   differs only in title is the same profile to Decaid.
+// - A POST whose content already exists answers 201 with the existing record
+//   and drops the new title, parent and metadata (T39): check for a twin first.
+// - The workflow embeds the profile as an object and holds no id (T38).
+//   Selecting means copying it in; which record runs is told by content.
+// - Stop-at-weight is the workflow's targetYield (0 = off). profile.
+//   target_weight is what a skin such as Streamline proposes as the yield when
+//   it switches to the profile.
+// - Skins keep per-profile values in the record's metadata (Streamline:
+//   targetDoseWeight, targetYield, grinderSetting, brewTemperature). A copy
+//   takes them along; Decaid's own {source, filename} of a bundled profile
+//   does not travel.
+//
+// Only three changes are offered, the three whose effect decentespresso-mcp
+// verified on the machine: brew temperature, the profile's stop weight and the
+// main step's setpoint. Decaid's bundled profiles are never changed, a profile
+// made on the tablet only when the user named it, and nothing is deleted.
+
+const PROFILE_TEMPERATURE_C = [80, 96];
+const PROFILE_WEIGHT_G = [10, 100];
+const PROFILE_MAX_PRESSURE_BAR = 10;
+const PROFILE_MAX_FLOW_MLS = 8;
+const PROFILE_OVERRIDES = {
+  temperature_c: "brew temperature in °C (80-96); the main step lands on it and other steps keep their offsets",
+  target_weight_g: "the profile's stop weight in g (10-100), which skins propose as the yield",
+  main_setpoint: "the main step's pressure in bar (up to 10) or flow in ml/s (up to 8)",
+};
+const PROFILE_MARKER = "decaid-mcp";
+// Profiles the predecessor made count as made here too.
+const PROFILE_MARKERS = [PROFILE_MARKER, "decentespresso-mcp"];
+const PROFILE_TITLE_MAX = 60;
+const PROFILE_TITLE_SEPARATOR = " – ";
+const BUNDLED_METADATA_KEYS = ["source", "filename"];
+// beverage_type values Decaid does not store a shot for (T49).
+const NON_COFFEE_BEVERAGES = ["cleaning", "calibrate"];
+// Upload watch (T47): measured 0.8-0.9 s from the PUT to the end of the
+// upload with the DE1 connected; 6 s is the patience.
+const UPLOAD_POLL_MS = 500;
+const UPLOAD_POLLS = 12;
+const UPLOAD_LOG_KB = 8;
+
+function profileTitleOf(record) {
+  return String((record && record.profile && record.profile.title) || "");
+}
+
+function profileMadeHere(record) {
+  return PROFILE_MARKERS.includes(record && record.metadata && record.metadata.createdBy);
+}
+
+// The one record a reference names: an id ("profile:..."), or an exact title
+// (case ignored), preferring the visible record - every edit on the tablet
+// leaves the previous version behind as a hidden record of the same title.
+// Deleted records are never chosen.
+function resolveProfile(records, reference) {
+  const ref = typeof reference === "string" ? reference.trim() : "";
+  if (!ref) throw new Error("a profile id or exact title is expected");
+  const live = records.filter((r) => r && r.visibility !== "deleted");
+  let match;
+  if (ref.startsWith("profile:")) match = live.filter((r) => r.id === ref);
+  else {
+    match = live.filter((r) => profileTitleOf(r).toLowerCase() === ref.toLowerCase());
+    const visible = match.filter((r) => r.visibility === "visible");
+    if (visible.length) match = visible;
+  }
+  if (match.length === 1) return match[0];
+  if (!match.length) throw new Error(`nothing on the tablet is called ${JSON.stringify(ref)} - list_profiles shows what is there`);
+  throw new Error(`${JSON.stringify(ref)} names ${match.length} profiles (${match.map((r) => `${r.id} ${r.visibility}`).join(", ")}) - use the id`);
+}
+
+// The record whose brewing content the workflow's copy matches, if any. None
+// is a real answer: a profile tuned on the tablet and not saved is no record.
+function runningProfile(embedded, records) {
+  const key = profileContentKey(embedded);
+  if (!key) return null;
+  const same = records.filter((r) => r && r.visibility !== "deleted" && profileContentKey(r.profile) === key);
+  return same.find((r) => profileTitleOf(r) === String(embedded.title || "")) || same.find((r) => r.visibility === "visible") || same[0] || null;
+}
+
+// The step whose setpoint is "the" setpoint: the last step, if it is also the
+// longest. That is the pour wherever the question has an obvious answer
+// (D-Flow's long "Pouring"), and nothing where it has none (Blooming
+// Espresso ends on a 1 s reset step).
+function profileMainStep(steps) {
+  if (!Array.isArray(steps) || !steps.length) return null;
+  const seconds = steps.map((s) => Number(s && s.seconds) || 0);
+  const last = steps.length - 1;
+  return seconds[last] < Math.max(...seconds) ? null : last;
+}
+
+function uniformTemperature(steps) {
+  const temps = new Set(steps.map((s) => s && s.temperature));
+  if (temps.size !== 1) return null;
+  const only = [...temps][0];
+  return typeof only === "number" && isFinite(only) ? only : null;
+}
+
+function overrideNumber(raw, name, low, high, unit, problems) {
+  const value = typeof raw === "number" ? raw : typeof raw === "string" && raw.trim() ? Number(raw.trim().replace(",", ".")) : NaN;
+  if (typeof raw === "boolean" || !isFinite(value)) { problems.push(`${name}: a number is expected`); return null; }
+  if (value < low || value > high) { problems.push(`${name}: ${value}${unit} is outside ${low}-${high}${unit}`); return null; }
+  return value;
+}
+
+const round3 = (x) => Math.round(x * 1000) / 1000;
+
+// A changed copy of the profile and what changed, or every reason it cannot
+// be done (collected, so one answer names them all).
+function applyProfileOverrides(profile, overrides) {
+  const problems = [];
+  const result = JSON.parse(JSON.stringify(profile || {}));
+  const steps = Array.isArray(result.steps) ? result.steps : [];
+  const changes = {};
+  if (!overrides || typeof overrides !== "object" || Array.isArray(overrides) || !Object.keys(overrides).length) {
+    throw new Error(`overrides: an object with at least one of ${Object.keys(PROFILE_OVERRIDES).join(", ")} is expected`);
+  }
+  for (const key of Object.keys(overrides)) {
+    if (!(key in PROFILE_OVERRIDES)) problems.push(`${key}: not changeable here - only ${Object.keys(PROFILE_OVERRIDES).join(", ")}, whose effect was verified on the machine. Everything else belongs in the tablet's editor`);
+  }
+  const main = profileMainStep(steps);
+  if ("temperature_c" in overrides) {
+    const value = overrideNumber(overrides.temperature_c, "temperature_c", PROFILE_TEMPERATURE_C[0], PROFILE_TEMPERATURE_C[1], " °C", problems);
+    if (value !== null) {
+      const uniform = steps.length ? uniformTemperature(steps) : null;
+      const reference = uniform !== null ? uniform : main !== null && typeof steps[main].temperature === "number" ? steps[main].temperature : null;
+      if (!steps.length) problems.push("temperature_c: the profile has no steps");
+      else if (reference === null) {
+        problems.push(`temperature_c: this profile runs a temperature curve with no step that is both last and longest to anchor it on (${steps.map((s) => `${s.name} ${s.temperature}`).join(", ")}) - change it on the tablet`);
+      } else {
+        const delta = round3(value - reference);
+        const shifted = steps.map((s) => round3((typeof s.temperature === "number" ? s.temperature : reference) + delta));
+        const outside = steps.map((s, i) => [s, shifted[i]]).filter(([, t]) => t < PROFILE_TEMPERATURE_C[0] || t > PROFILE_TEMPERATURE_C[1]).map(([s, t]) => `${s.name} ${t}`);
+        if (outside.length) problems.push(`temperature_c: shifting the curve by ${delta > 0 ? "+" : ""}${delta} °C puts ${outside.join(", ")} outside ${PROFILE_TEMPERATURE_C[0]}-${PROFILE_TEMPERATURE_C[1]} °C`);
+        else {
+          steps.forEach((s, i) => { s.temperature = shifted[i]; });
+          changes.temperature_c = { before: reference, after: value };
+          if (uniform === null) changes.temperature_c.curve_shifted_by = delta;
+        }
+      }
+    }
+  }
+  if ("target_weight_g" in overrides) {
+    const value = overrideNumber(overrides.target_weight_g, "target_weight_g", PROFILE_WEIGHT_G[0], PROFILE_WEIGHT_G[1], " g", problems);
+    if (value !== null) {
+      changes.target_weight_g = { before: toNumber(result.target_weight), after: value };
+      result.target_weight = value;
+    }
+  }
+  if ("main_setpoint" in overrides) {
+    if (main === null) {
+      problems.push(`main_setpoint: this profile has no step that is both last and longest (${steps.map((s) => `${s.name} ${s.seconds}s`).join(", ")}), so which setpoint is the main one cannot be said without guessing`);
+    } else {
+      const step = steps[main];
+      const field = step.pump === "pressure" ? "pressure" : "flow";
+      const unit = field === "pressure" ? " bar" : " ml/s";
+      const value = overrideNumber(overrides.main_setpoint, "main_setpoint", 0.1, field === "pressure" ? PROFILE_MAX_PRESSURE_BAR : PROFILE_MAX_FLOW_MLS, unit, problems);
+      if (value !== null) {
+        changes.main_setpoint = { step: step.name || `step ${main + 1}`, unit: unit.trim(), before: toNumber(step[field]), after: value };
+        step[field] = value;
+      }
+    }
+  }
+  if (problems.length) throw new Error(problems.join("; "));
+  return { profile: result, changes };
+}
+
+// A skin's per-profile values travel with a copy; a temperature change
+// updates the brew temperature a skin keeps, so the skin does not put the old
+// one back when it switches to the profile.
+function profileMetadataFor(sourceMetadata, changes, marker) {
+  const meta = {};
+  for (const [k, v] of Object.entries(plainRecord(sourceMetadata))) if (!BUNDLED_METADATA_KEYS.includes(k)) meta[k] = v;
+  if (changes.temperature_c && "brewTemperature" in meta) meta.brewTemperature = changes.temperature_c.after;
+  return Object.assign(meta, marker || {});
+}
+
+function defaultProfileTitle(roaster, name) {
+  const r = typeof roaster === "string" ? roaster.trim() : "";
+  const n = typeof name === "string" ? name.trim() : "";
+  return r && n ? `${r}${PROFILE_TITLE_SEPARATOR}${n}` : null;
+}
+
+// A usable, unused title, or why not with a suggestion. Collisions ignore
+// case: "D-Flow" and "d-flow" side by side cannot be told apart on a tablet.
+function checkProfileTitle(title, taken) {
+  if (typeof title !== "string" || !title.trim()) throw new Error("title: a non-empty title is expected");
+  const text = title.trim().replace(/\s+/g, " ");
+  if (text.length > PROFILE_TITLE_MAX) throw new Error(`title: at most ${PROFILE_TITLE_MAX} characters, this is ${text.length}`);
+  const lowered = new Set(taken.map((t) => t.toLowerCase()));
+  if (lowered.has(text.toLowerCase())) {
+    let n = 2;
+    while (lowered.has(`${text} (${n})`.toLowerCase()) && n < 100) n++;
+    throw new Error(`title: ${JSON.stringify(text)} is already taken - try ${JSON.stringify(`${text} (${n})`)}`);
+  }
+  return text;
+}
+
+// One row of list_profiles.
+function profileRow(record, runningId) {
+  const row = { id: record.id, title: profileTitleOf(record) || null };
+  const bev = record.profile && record.profile.beverage_type;
+  if (bev && bev !== "espresso") row.beverage_type = bev;
+  if (record.isDefault) row.default = true;
+  if (profileMadeHere(record)) row.made_here = true;
+  if (record.visibility !== "visible") row.visibility = record.visibility;
+  if (record.id === runningId) row.running = true;
+  return row;
+}
+
+// Skin values worth showing (no Decaid bookkeeping).
+function profileSkinValues(metadata) {
+  const out = {};
+  for (const [k, v] of Object.entries(plainRecord(metadata))) if (!BUNDLED_METADATA_KEYS.includes(k)) out[k] = v;
+  return Object.keys(out).length ? out : null;
+}
+
+// What can be tuned on this profile, so a caller knows before asking.
+function profileTunable(profile) {
+  const steps = Array.isArray(profile && profile.steps) ? profile.steps : [];
+  const main = profileMainStep(steps);
+  const uniform = steps.length ? uniformTemperature(steps) : null;
+  return {
+    temperature: uniform !== null ? { uniform: uniform } : main !== null && typeof steps[main].temperature === "number" ? { anchored_on: steps[main].name || `step ${main + 1}`, value: steps[main].temperature } : null,
+    main_step: main !== null ? { name: steps[main].name || `step ${main + 1}`, pump: steps[main].pump === "pressure" ? "pressure" : "flow", value: toNumber(steps[main].pump === "pressure" ? steps[main].pressure : steps[main].flow) } : null,
+    target_weight_g: toNumber(profile && profile.target_weight),
+  };
+}
+
+// The newest log line's timestamp ("2026-12-06 13:39:33.559323"), from
+// Decaid's log text (newest first).
+function newestLogStamp(text) {
+  const m = /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+/.exec(text || "");
+  return m ? m[0] : null;
+}
+
+// Did the profile reach the DE1 after `since`? Decaid ends an upload with
+// "mmr write: tankTemp" at INFO and logs a failed one as "setProfile failed"
+// (T47). Lines are newest first; only lines after `since` count.
+function uploadOutcome(text, since) {
+  for (const line of String(text || "").split("\n")) {
+    const stamp = newestLogStamp(line);
+    if (!stamp) continue;
+    if (since && stamp <= since) break;
+    if (/setProfile failed|profileUploadFailed/.test(line)) return "failed_retrying";
+    if (/mmr write: tankTemp/.test(line)) return "confirmed";
+  }
+  return null;
+}
+
 // ============================================================ 10 slicer
 
 // Tool failures the caller should read: returned as isError results.
@@ -1963,6 +2218,12 @@ function createSlicer(deps, label) {
         throw e;
       }
       await new Promise((resolve) => deps.setTimeout(resolve, 0));
+      sliceStart = deps.now();
+    },
+    // Waits without holding Decaid (a timer, not a slice).
+    async wait(ms) {
+      close();
+      await new Promise((resolve) => deps.setTimeout(resolve, ms));
       sliceStart = deps.now();
     },
     // Runs one synchronous stage, then pauses.
@@ -2136,6 +2397,34 @@ const TOOLS = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
+    name: "list_profiles",
+    kind: "light",
+    description: "The profiles on the tablet: id, title, and whether it is one of Decaid's bundled defaults, made by this plugin, hidden, or running now. Your own profiles first. search filters by title; include_defaults false leaves the ~100 bundled ones out.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        search: { type: "string" },
+        include_defaults: { type: "boolean", default: true },
+        include_hidden: { type: "boolean", default: false, description: "older versions and hidden profiles too" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_profile",
+    kind: "light",
+    description: "One profile in full: steps with pump, target, temperature, duration, exit and limiter; stop weight; the values a skin keeps for it (dose, yield, grind, brew temperature); and what clone_profile/update_profile can change on it. Give exactly one of: profile (id or exact title), shot_id (the profile that shot ran on), running (what the workflow runs now).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        profile: { type: "string" },
+        shot_id: { type: "string" },
+        running: { type: "boolean" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "update_shot",
     kind: "write",
     description: "Rate a shot or write its note. fields: enjoyment (on the tablet's scale, detected automatically), espressoNotes. Read back after writing. Refused while the machine is busy.",
@@ -2149,8 +2438,15 @@ const TOOLS = [
   {
     name: "set_workflow",
     kind: "write",
-    description: "Change grinderSetting, targetDoseWeight, targetYield or beanBatchId. A batch must exist; its coffee name and roaster are written with it. No profile selection. Read back after writing. Refused while the machine is busy.",
-    inputSchema: { type: "object", properties: { fields: { type: "object" } }, required: ["fields"], additionalProperties: false },
+    description: "Set up the next shot. fields: grinderSetting, targetDoseWeight, targetYield (the stop-at-weight; 0 = off), beanBatchId - a batch must exist; its coffee name and roaster are written with it. profile: a profile id or exact title from list_profiles, copied whole into the workflow; Decaid then uploads it to the DE1 over Bluetooth, and the answer says whether that was confirmed (do not start the shot before). Selecting a profile does not change targetYield; a different stop weight in the profile is pointed out. Read back after writing. Refused while the machine is busy.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        fields: { type: "object" },
+        profile: { type: "string", description: "profile id (profile:...) or exact title to select" },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: "create_bean",
@@ -2212,6 +2508,37 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "clone_profile",
+    kind: "write",
+    description: "Copy a profile with changes, as a new profile on the tablet (the original stays as it is). source: id or exact title. overrides: temperature_c (80-96; the main step lands on it, other steps keep their offsets), target_weight_g (10-100, the stop weight skins propose as the yield), main_setpoint (the main step's pressure up to 10 bar or flow up to 8 ml/s). title, or bean_id to name it \"<roaster> – <bean>\". A copy must brew differently, not only carry another name. The values a skin keeps for the source (dose, yield, grind) travel along. Select it afterwards with set_workflow. Refused while the machine is busy.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        source: { type: "string" },
+        overrides: { type: "object", properties: { temperature_c: { type: "number" }, target_weight_g: { type: "number" }, main_setpoint: { type: "number" } }, additionalProperties: false },
+        title: { type: "string" },
+        bean_id: { type: "string" },
+      },
+      required: ["source", "overrides"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_profile",
+    kind: "write",
+    description: "Change a profile in place - the same overrides as clone_profile. Decaid's bundled profiles are never changed (clone them). A profile not made by this plugin needs allow_foreign: set it only when the user named that profile. Decaid gives the changed profile a new id, which comes back. If the workflow ran the old version, select it again with set_workflow. Refused while the machine is busy.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        profile: { type: "string", description: "id or exact title" },
+        overrides: { type: "object", properties: { temperature_c: { type: "number" }, target_weight_g: { type: "number" }, main_setpoint: { type: "number" } }, additionalProperties: false },
+        allow_foreign: { type: "boolean", default: false },
+      },
+      required: ["profile", "overrides"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 const TOOL_ANNOTATIONS = {
@@ -2269,6 +2596,39 @@ function createTools(deps, state) {
     const first = ((page && page.items) || []).find((s) => isNative(s.id));
     if (!first) throw ToolError("There is no native shot yet.");
     return first.id;
+  }
+
+  // Every profile record, hidden and deleted ones included (callers filter):
+  // the running profile may be a hidden version. About 250 kB with Decaid's
+  // ~100 bundled profiles; parsed in one piece, a few ms on a tablet.
+  async function loadProfiles(slicer) {
+    const records = await decaid.ok(slicer, "GET", "/api/v1/profiles?includeHidden=true");
+    return Array.isArray(records) ? records : [];
+  }
+
+  // T47: the upload to the DE1 has no completion signal in the API, but the
+  // log shows it. Before the PUT: is the DE1 connected, and where does the
+  // log stand?
+  async function uploadWatchStart(slicer) {
+    const devices = await decaid.request(slicer, "GET", "/api/v1/devices");
+    const machine = Array.isArray(devices.body) ? devices.body.find((d) => d && d.type === "machine") : null;
+    if (devices.status === 200 && (!machine || machine.state !== "connected")) return { pending: true };
+    const log = await decaid.request(slicer, "GET", `/api/v1/logs?kb=${UPLOAD_LOG_KB}`);
+    return { since: log.status === 200 ? newestLogStamp(log.text) : null, logs: log.status === 200 };
+  }
+
+  async function uploadWatchFinish(slicer, watch) {
+    if (watch && watch.pending) return { upload: "pending_connection", note: "The DE1 is not connected. Decaid uploads the profile when it connects; check the tablet before the shot." };
+    const unconfirmed = { upload: "unconfirmed", note: "The upload to the DE1 could not be confirmed. Do not start the shot until the tablet shows the new profile." };
+    if (!watch || !watch.logs || !watch.since) return unconfirmed;
+    for (let i = 1; i <= UPLOAD_POLLS; i++) {
+      await slicer.wait(UPLOAD_POLL_MS);
+      const log = await decaid.request(slicer, "GET", `/api/v1/logs?kb=${UPLOAD_LOG_KB}`);
+      const outcome = log.status === 200 ? uploadOutcome(log.text, watch.since) : null;
+      if (outcome === "confirmed") return { upload: "confirmed", seconds: (i * UPLOAD_POLL_MS) / 1000 };
+      if (outcome) return { upload: outcome, note: "Decaid could not upload the profile to the DE1 and retries on its own. Do not start the shot until the tablet shows the new profile." };
+    }
+    return unconfirmed;
   }
 
   const handlers = {
@@ -2544,9 +2904,18 @@ function createTools(deps, state) {
     },
 
     async set_workflow(args, slicer) {
+      const hasFields = args.fields && typeof args.fields === "object" && Object.keys(args.fields).length > 0;
+      if (!hasFields && args.profile === undefined) throw ToolError("fields or profile is expected");
       await decaid.guard(slicer);
-      const payload = validateFields("workflow", args.fields, {});
+      const payload = hasFields ? validateFields("workflow", args.fields, {}) : {};
       const warnings = [];
+      let records = [];
+      let record = null;
+      if (args.profile !== undefined) {
+        records = await loadProfiles(slicer);
+        try { record = resolveProfile(records, args.profile); } catch (e) { throw ToolError(`profile: ${e.message}`); }
+        if (!Array.isArray(record.profile && record.profile.steps) || !record.profile.steps.length) throw ToolError(`profile: ${record.id} has no steps - nothing to brew with`);
+      }
       if ("beanBatchId" in payload) {
         if (payload.beanBatchId === null) {
           payload.coffeeName = null;
@@ -2561,12 +2930,191 @@ function createTools(deps, state) {
           payload.coffeeRoaster = bean.roaster || null;
         }
       }
-      const before = await decaid.ok(slicer, "GET", "/api/v1/workflow");
-      await decaid.guard(slicer);
-      await decaid.ok(slicer, "PUT", "/api/v1/workflow", { context: payload });
-      const after = await decaid.ok(slicer, "GET", "/api/v1/workflow");
-      const out = writeOutcome(payload, (before && before.context) || {}, (after && after.context) || {});
+      const before = (await decaid.ok(slicer, "GET", "/api/v1/workflow")) || {};
+      const body = {};
+      if (Object.keys(payload).length) body.context = payload;
+      // Decaid re-uploads on any change of the profile object, a new title
+      // included; the same profile is not sent again.
+      const sameAsRunning = record && profileContentKey(before.profile) === profileContentKey(record.profile) && String((before.profile || {}).title || "") === profileTitleOf(record);
+      if (record && !sameAsRunning) body.profile = record.profile;
+      const watch = body.profile ? await uploadWatchStart(slicer) : null;
+      if (Object.keys(body).length) {
+        await decaid.guard(slicer);
+        await decaid.ok(slicer, "PUT", "/api/v1/workflow", body);
+      }
+      const after = Object.keys(body).length ? (await decaid.ok(slicer, "GET", "/api/v1/workflow")) || {} : before;
+      const out = writeOutcome(payload, before.context || {}, after.context || {});
+      if (record) {
+        const was = runningProfile(before.profile, records);
+        const taken = profileContentKey(after.profile) === profileContentKey(record.profile);
+        out.profile = {
+          selected: { id: record.id, title: profileTitleOf(record) },
+          before: { id: was ? was.id : null, title: (before.profile && before.profile.title) || null },
+          outcome: sameAsRunning ? "unchanged" : taken ? "changed" : "not_taken",
+        };
+        if (body.profile && taken) out.machine = await uploadWatchFinish(slicer, watch);
+        if (NON_COFFEE_BEVERAGES.includes(record.profile.beverage_type)) {
+          warnings.push(`This is a ${record.profile.beverage_type} profile: Decaid stores no shot that ends while it is selected. Select a coffee profile again afterwards.`);
+        }
+        const proposed = toNumber(record.profile.target_weight);
+        const stopAt = toNumber(after.context && after.context.targetYield);
+        if (!("targetYield" in payload) && proposed && stopAt !== null && Math.abs(proposed - stopAt) > 0.05) {
+          warnings.push(`The profile proposes ${proposed} g as the yield; the workflow stops at ${stopAt ? `${stopAt} g` : "no weight (off)"}. targetYield decides - set it too if the profile's weight is wanted.`);
+        }
+      }
       if (warnings.length) out.warnings = warnings;
+      return out;
+    },
+
+    async list_profiles(args, slicer) {
+      const records = await loadProfiles(slicer);
+      const wf = (await decaid.ok(slicer, "GET", "/api/v1/workflow")) || {};
+      const running = runningProfile(wf.profile, records);
+      const search = typeof args.search === "string" ? args.search.trim().toLowerCase() : "";
+      const withDefaults = args.include_defaults !== false;
+      const withHidden = !!args.include_hidden;
+      const rows = records
+        .filter((r) => r.visibility !== "deleted" && (withHidden || r.visibility === "visible" || (running && r.id === running.id)))
+        .filter((r) => withDefaults || !r.isDefault)
+        .filter((r) => !search || profileTitleOf(r).toLowerCase().includes(search));
+      const own = rows.filter((r) => !r.isDefault);
+      const bundled = rows.filter((r) => r.isDefault);
+      return {
+        running: { title: (wf.profile && wf.profile.title) || null, id: running ? running.id : null, stored: !!running },
+        profiles: [...own, ...bundled].map((r) => profileRow(r, running && running.id)),
+        counts: { own: own.length, bundled: bundled.length },
+      };
+    },
+
+    async get_profile(args, slicer) {
+      const given = ["profile", "shot_id", "running"].filter((k) => args[k] !== undefined && args[k] !== false && args[k] !== "");
+      if (given.length !== 1) throw ToolError("Give exactly one of profile, shot_id or running.");
+      const records = await loadProfiles(slicer);
+      let profile;
+      let record = null;
+      let source;
+      if (args.profile !== undefined) {
+        try { record = resolveProfile(records, args.profile); } catch (e) { throw ToolError(`profile: ${e.message}`); }
+        profile = record.profile;
+        source = "record";
+      } else if (args.shot_id !== undefined) {
+        const id = requireNative(requireString(args.shot_id, "shot_id"));
+        // With ids, Decaid answers a plain list, not a page (live, 0.9.3).
+        const page = await decaid.ok(slicer, "GET", `/api/v1/shots?ids=${encodeURIComponent(id)}`);
+        const shot = (Array.isArray(page) ? page : (page && page.items) || []).find((s) => s.id === id);
+        if (!shot) throw ToolError(`shot ${id}: not found`);
+        profile = shot.workflow && shot.workflow.profile;
+        if (!profile) throw ToolError(`shot ${id}: no profile recorded`);
+        record = runningProfile(profile, records);
+        source = "shot";
+      } else {
+        const wf = (await decaid.ok(slicer, "GET", "/api/v1/workflow")) || {};
+        profile = wf.profile;
+        if (!profile) throw ToolError("The workflow carries no profile.");
+        record = runningProfile(profile, records);
+        source = "workflow";
+      }
+      const out = { source };
+      if (record) {
+        Object.assign(out, { id: record.id, stored: true });
+        if (record.isDefault) out.default = true;
+        if (profileMadeHere(record)) out.made_here = true;
+        if (record.visibility !== "visible") out.visibility = record.visibility;
+        if (record.parentId) out.parent_id = record.parentId;
+        const skin = profileSkinValues(record.metadata);
+        if (skin) out.skin_values = skin;
+      } else if (source !== "record") {
+        out.stored = false;
+        out.note = "No stored profile brews exactly like this one (tuned on the tablet and not saved, or changed or deleted since).";
+      }
+      out.profile = profileSummary(profile);
+      const notes = toText(profile.notes);
+      if (notes) out.profile.notes = firstChars(notes, 400);
+      out.tunable = profileTunable(profile);
+      return out;
+    },
+
+    async clone_profile(args, slicer) {
+      const sourceRef = requireString(args.source, "source");
+      await decaid.guard(slicer);
+      const records = await loadProfiles(slicer);
+      let original;
+      try { original = resolveProfile(records, sourceRef); } catch (e) { throw ToolError(`source: ${e.message}`); }
+      let title = args.title;
+      if ((title === undefined || title === null) && args.bean_id) {
+        const bean = await decaid.ok(slicer, "GET", `/api/v1/beans/${encodeURIComponent(requireString(args.bean_id, "bean_id"))}`, undefined, `bean ${args.bean_id}`);
+        title = defaultProfileTitle(bean.roaster, bean.name);
+        if (!title) throw ToolError(`bean ${args.bean_id} lacks a roaster or name to name the profile after - give a title`);
+      }
+      if (title === undefined || title === null) throw ToolError(`title: give a title, or a bean_id to name it "<roaster>${PROFILE_TITLE_SEPARATOR}<bean>"`);
+      let made;
+      try {
+        title = checkProfileTitle(title, records.filter((r) => r.visibility !== "deleted").map(profileTitleOf));
+        made = applyProfileOverrides(original.profile, args.overrides);
+      } catch (e) { throw ToolError(e.message); }
+      if (!Object.keys(made.changes).length) throw ToolError("overrides: nothing would change");
+      made.profile.title = title;
+      const twin = records.find((r) => r.visibility !== "deleted" && profileContentKey(r.profile) === profileContentKey(made.profile));
+      if (twin) {
+        throw ToolError(`A profile that brews exactly like this already exists: ${JSON.stringify(profileTitleOf(twin))} (${twin.id}${twin.visibility !== "visible" ? `, ${twin.visibility}` : ""}). Nothing was created - select or change that one.`);
+      }
+      const metadata = profileMetadataFor(original.metadata, made.changes, { createdBy: PROFILE_MARKER, clonedFrom: original.id });
+      await decaid.guard(slicer);
+      const created = await decaid.ok(slicer, "POST", "/api/v1/profiles", { profile: made.profile, parentId: original.id, metadata });
+      // T39: an existing content answers 201 with the old record.
+      if (!created || !created.id || records.some((r) => r.id === created.id)) {
+        throw ToolError(`Decaid answered with an existing profile (${created && created.id}) instead of creating one. Nothing new was created.`);
+      }
+      const after = await decaid.ok(slicer, "GET", `/api/v1/profiles/${encodeURIComponent(created.id)}`, undefined, `profile ${created.id}`);
+      const out = {
+        id: after.id,
+        title: profileTitleOf(after),
+        source: { id: original.id, title: profileTitleOf(original) },
+        changes: made.changes,
+        not_taken: profileContentKey(after.profile) === profileContentKey(made.profile) && profileTitleOf(after) === title ? [] : ["profile"],
+      };
+      const skin = profileSkinValues(after.metadata);
+      if (skin) out.skin_values = skin;
+      out.next = "Select it with set_workflow (profile: its id) to brew with it.";
+      return out;
+    },
+
+    async update_profile(args, slicer) {
+      const ref = requireString(args.profile, "profile");
+      await decaid.guard(slicer);
+      const records = await loadProfiles(slicer);
+      let record;
+      try { record = resolveProfile(records, ref); } catch (e) { throw ToolError(`profile: ${e.message}`); }
+      const title = profileTitleOf(record);
+      if (record.isDefault) throw ToolError(`${JSON.stringify(title)} is one of Decaid's bundled profiles. Those are not changed from here - clone_profile it and change the copy.`);
+      if (!profileMadeHere(record) && args.allow_foreign !== true) {
+        throw ToolError(`${JSON.stringify(title)} was not made by this plugin, so it may be a profile somebody tuned on the tablet. Change it only if the user named it, and then pass allow_foreign: true.`);
+      }
+      let made;
+      try { made = applyProfileOverrides(record.profile, args.overrides); } catch (e) { throw ToolError(e.message); }
+      if (!Object.keys(made.changes).length) throw ToolError("overrides: nothing would change");
+      const key = profileContentKey(made.profile);
+      if (key === profileContentKey(record.profile)) throw ToolError("overrides: the profile already brews like that");
+      const twin = records.find((r) => r.id !== record.id && r.visibility !== "deleted" && profileContentKey(r.profile) === key);
+      if (twin) throw ToolError(`${JSON.stringify(profileTitleOf(twin))} (${twin.id}) already brews exactly like that, and Decaid keeps one record per content. Nothing was changed - select that one instead.`);
+      const body = { profile: made.profile };
+      const metadata = profileMetadataFor(record.metadata, made.changes, null);
+      if (canonical(metadata) !== canonical(plainRecord(record.metadata))) body.metadata = metadata;
+      const wf = (await decaid.ok(slicer, "GET", "/api/v1/workflow")) || {};
+      const wasRunning = profileContentKey(wf.profile) === profileContentKey(record.profile);
+      await decaid.guard(slicer);
+      const updated = await decaid.ok(slicer, "PUT", `/api/v1/profiles/${encodeURIComponent(record.id)}`, body, `profile ${record.id}`);
+      const newId = (updated && updated.id) || record.id;
+      const after = await decaid.ok(slicer, "GET", `/api/v1/profiles/${encodeURIComponent(newId)}`, undefined, `profile ${newId}`);
+      const out = {
+        id: after.id,
+        previous_id: record.id,
+        title: profileTitleOf(after),
+        changes: made.changes,
+        not_taken: profileContentKey(after.profile) === key ? [] : ["profile"],
+      };
+      if (after.id !== record.id) out.note = "Decaid gave the changed profile a new id (its id is its content); the old id is gone.";
+      if (wasRunning) out.workflow = "The workflow still runs the previous version. Select the profile again with set_workflow to brew with the change.";
       return out;
     },
 
@@ -2742,7 +3290,7 @@ function createTools(deps, state) {
 // ============================================================ 13 mcp
 
 const PLUGIN_ID = "decaid-mcp.reaplugin";
-const PLUGIN_VERSION = "0.3.0";
+const PLUGIN_VERSION = "0.4.0";
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"];
 
 const INSTRUCTIONS = [
@@ -2758,6 +3306,7 @@ const INSTRUCTIONS = [
   "profile_compliance: deviation from the profile's own targets, judged only where that channel is held; phases follow the machine's profile frames.",
   "RATINGS are on the tablet's scale (rating_scale 0-100 or 0-10, detected automatically). On 0-100, values 1-10 are refused when writing.",
   "FROST: batches carry frost data in Decaid's own date fields (freezeDate/unfreezeDate, as DYE2 and other skins use them) and in Beanie's event list. Events win when reading; writes update both. active_age_days subtracts frozen time; without a roast date it is null.",
+  "PROFILES: list_profiles and get_profile show what is on the tablet; set_workflow's profile argument selects one. clone_profile makes a tuned copy and update_profile changes a profile in place - only brew temperature, the profile's stop weight and the main step's setpoint. Decaid's bundled profiles are never changed: clone them. A profile the user tuned on the tablet is changed only when the user named it (allow_foreign). Name a copy for a coffee as \"<roaster> – <bean>\" (bean_id does that). After selecting, report machine.upload: only 'confirmed' means the DE1 has the profile. Stop-at-weight is the workflow's targetYield, not the profile's weight.",
   "APPEARANCE: the Beanie skin shows a coffee with a display name and an icon or a photo (bean.extras.beanie, the same for every batch); other skins ignore it. list_beans says whether a photo is shown; set_bean_appearance changes it. The plugin cannot shrink photos: send a thumbnail of about 320 px (JPEG ~0.75) and its SHA-256 as image_sha256, because long base64 can change while it is copied into the call.",
   "stats uses list metadata only and has no shot time; get_shot and compare_shots have it (duration_s).",
 ].join("\n");
@@ -2874,7 +3423,7 @@ createPlugin.internals = {
   shotSummary, profileSummary, profileBrief, profileContentKey, profileNotice, isNative,
   statsRow, isRealShot, summarise, parsePeriod, localIso, sameSetting,
   eventsOf, frostOf, batchAges, frostWrite, validateFields, writeOutcome, sameValue,
-  COFFEE_ICONS, MAX_IMAGE_CHARS, beanAppearanceOf, appearancePublic, splitImage, cleanBase64Chunk, finishImage, sniffImage, base64Head, verifyImage, sha256Hex, runSync, decodeBase64,
+  COFFEE_ICONS, MAX_IMAGE_CHARS, beanAppearanceOf, appearancePublic, splitImage, cleanBase64Chunk, finishImage, sniffImage, base64Head, resolveProfile, runningProfile, profileMainStep, applyProfileOverrides, profileMetadataFor, checkProfileTitle, defaultProfileTitle, uploadOutcome, newestLogStamp, profileTunable, verifyImage, sha256Hex, runSync, decodeBase64,
   createSlicer, createTools, createMcp, TOOLS, BUSY_STATES, INSTRUCTIONS,
   SLICE_TARGET_MS, SLICE_CEILING_MS, TOOL_DEADLINE_MS, PLUGIN_VERSION,
 };

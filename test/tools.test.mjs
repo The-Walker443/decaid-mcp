@@ -9,12 +9,13 @@ const SHOTS = shotFixtures();
 const BUSY = { timestamp: "2026-09-29T11:00:00.000000", state: { state: "espresso", substate: "pouring" } };
 const paths = (s) => s.decaid.calls.map((c) => `${c.method} ${c.path.split("?")[0]}`);
 
-test("tools/list names exactly the 15 tools (the architecture's 14 plus set_bean_appearance)", async () => {
+test("tools/list names exactly the 19 tools (the architecture's 14, set_bean_appearance, four profile tools)", async () => {
   const s = setup();
   const res = await s.mcp.handle({ method: "POST", body: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
   const names = JSON.parse(res.body).result.tools.map((t) => t.name);
   assert.deepEqual(names, ["status", "list_shots", "get_shot", "compare_shots", "stats", "list_beans", "get_batch",
-    "get_workflow", "update_shot", "set_workflow", "create_bean", "update_bean", "set_bean_appearance", "create_batch", "update_batch"]);
+    "get_workflow", "list_profiles", "get_profile", "update_shot", "set_workflow", "create_bean", "update_bean", "set_bean_appearance", "create_batch", "update_batch",
+    "clone_profile", "update_profile"]);
 });
 
 test("status reports version, machine state and the probed scale", async () => {
@@ -192,5 +193,6 @@ test("a call past the 25 s deadline ends with a result", async () => {
 test("the fixtures contain what the tests assume", () => {
   assert.ok(fixture("machine-state.json").state);
   assert.equal(fixture("errors/scale-probe.json").status, 404);
-  assert.ok(I.TOOLS.length === 15);
+  assert.ok(I.TOOLS.length === 19);
+  assert.ok(fixture("profiles.json").length >= 10);
 });

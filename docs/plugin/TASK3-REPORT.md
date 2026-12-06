@@ -184,3 +184,30 @@ Decaid 0.9.3+3265, run by the operator through the claude.ai connector
    is not possible: the plugin can reach only Decaid's API and has no canvas.
 5. `list_beans` now carries notes (200 characters). `active_age_days` without a
    roast date is documented as `null`.
+
+## 8. Profiles (0.4.0)
+
+Profile selection and tuning, after decentespresso-mcp: `list_profiles`,
+`get_profile`, `clone_profile`, `update_profile`, and `profile` on
+`set_workflow`. Same rules as the predecessor: three changes only (brew
+temperature, stop weight, main setpoint), bundled profiles never changed,
+foreign profiles only with `allow_foreign`, nothing deleted. New for skins: a
+copy keeps the source's skin values (Streamline's dose, yield, grind, brew
+temperature), and a temperature change updates `brewTemperature`.
+
+Live test on Decaid 0.9.3 (6 December 2026) with a PROBE copy of D-Flow, run
+from the plugin code against the tablet:
+
+| Step | Result |
+|------|--------|
+| `list_profiles` | 5 own, 94 bundled; ~220 ms, largest slice 3 ms |
+| `get_profile` by title, running, shot | OK after one fix: Decaid answers `/shots?ids=` with a plain list, not a page |
+| `clone_profile` D-Flow at 91 °C | Created, steps 91.5/91/91, parent and metadata (`brewTemperature` 91) as sent |
+| Same copy again | Refused before writing (an identical profile exists) |
+| `update_profile` main flow 1.9 | New id, old id 404 (T37 holds on 0.9.3) |
+| `update_profile` on a bundled profile | Refused |
+| `set_workflow` with the copy | Upload `confirmed` after 0.5 s; yield difference (50 g vs 36 g) pointed out |
+
+Afterwards the workflow was restored (profile and context identical to the
+snapshot), the PROBE profile deleted and purged, and the profile records were
+identical to the snapshot (113).
