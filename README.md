@@ -1,14 +1,50 @@
 # Decaid MCP
 
-An [MCP](https://modelcontextprotocol.io) server that runs **inside Decaid**, the
-tablet app for the Decent Espresso DE1, as a plugin. Claude (Claude Code, Claude
-Desktop or any MCP client) can then read your shots, diagnose them, compare
-them and summarise periods. It can also rate shots, keep notes, adjust the
-workflow, manage beans and batches, and set the name, icon and photo Beanie
-shows for a coffee.
+**Talk to your espresso shots, right inside Decaid.**
 
-You need no server, no Docker and no database. Decaid is the only store, and
-every answer is read live from it.
+Every shot your Decent DE1 pulls is already measured in fine detail: pressure,
+flow, weight and temperature about four times a second, next to the targets the
+profile asked for. [Decaid](https://github.com/decentespresso/decaid), Decent's
+new control app, records all of it. This plugin runs **inside Decaid** and hands
+that data to Claude (Claude Code, Claude Desktop, claude.ai or any
+[MCP](https://modelcontextprotocol.io) client), so you can just ask: why a shot
+ran sour, how two shots differ, what last month looked like. Claude can also
+write back: rate a shot, adjust the grind, log a new bag or its trip to the
+freezer, give a coffee a photo.
+
+No server, no Docker, no database. Decaid is the only store, every answer is
+read live from it, and the plugin installs from GitHub through Decaid's own
+plugin mechanism. It works with any skin: Streamline, Beanie or another.
+
+> **Independent community project.** This is not a Decent Espresso product.
+> Decent makes the machine and Decaid; this plugin is an outside add-on that
+> uses Decaid's public plugin and REST interfaces, written by someone who owns
+> one of their machines. Nobody there endorses, reviews or supports it.
+
+```
+You:    Why was my shot this morning sour and bitter at the same time?
+
+Claude: Sour and bitter together is uneven extraction, so I looked at the puck
+        rather than the recipe.
+
+        The machine did exactly what it was told: it tracked its pressure
+        target to within 0.03 bar for the whole pour. The puck did not. Its
+        resistance fell steadily, 0.62 per second across the 22 seconds of
+        pour, the steepest band the diagnostics have. Water found a path and
+        widened it, so part of the bed over-extracted while the rest barely got
+        wet. That is your sour and bitter at once.
+
+        The other channeling signs were quiet: no pressure dip after the peak,
+        flow steady to 0.015 ml/s. Two more need the scale and could not be
+        computed for this shot.
+
+        One thing to correct, though: you noted it probably ran too hot. It
+        ran 1.6 °C *below* target on average and 2.1 °C under at the worst
+        point. Temperature was not your problem here.
+```
+
+That exchange is real, about shot `a0b7eb21`, and every number in it is what
+this plugin's `get_shot` returns for that shot. None were typed by hand.
 
 ## What it can do
 
