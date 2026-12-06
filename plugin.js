@@ -883,6 +883,9 @@ function isNative(id) {
   return typeof id === "string" && !id.startsWith("de1app-");
 }
 
+// Bean and batch notes in list_beans; get_batch has the full text.
+const NOTES_BRIEF_CHARS = 200;
+
 function firstChars(text, n) {
   if (!text) return null;
   return text.length > n ? `${text.slice(0, n)}...` : text;
@@ -1561,6 +1564,11 @@ const COFFEE_ICONS = [
 ];
 const MAX_IMAGE_CHARS = 150000;
 const BEANIE_THUMB_EDGE = 480;
+// What survives being copied through a model reliably (tablet test: 11,848
+// characters arrived exact, 19,160 did not): the size the description asks
+// for, and the length above which a missing hash earns a warning.
+const CHAT_THUMB_EDGE = 320;
+const CHAT_SAFE_IMAGE_CHARS = 20000;
 const MAX_DISPLAY_NAME_CHARS = 100;
 // Base64 is checked in pieces of this size, with a pause between them: one
 // regular expression over 150,000 characters is too long for one slice.
@@ -1618,7 +1626,7 @@ function splitImage(value) {
 }
 
 function shrinkHint() {
-  return `shrink it to at most ${BEANIE_THUMB_EDGE} px on the longest edge as a JPEG (quality about 0.8), as Beanie does`;
+  return `shrink it to about ${CHAT_THUMB_EDGE} px on the longest edge as a JPEG (quality about 0.75); Beanie's own thumbnails are at most ${BEANIE_THUMB_EDGE} px`;
 }
 
 // One piece of base64: whitespace removed, alphabet checked.
@@ -1693,6 +1701,204 @@ function sniffImage(bytes) {
     return { mime: "image/jpeg", width: null, height: null };
   }
   return null;
+}
+
+// ------------------------------------------------------------ image integrity
+//
+// A photo reaches the plugin as base64 that the model copied character by
+// character into the call. Long, repetitive stretches (a white background)
+// can arrive altered while the header still looks right (tablet test,
+// 6 Dec 2026: 19,160 characters arrived 5 characters longer). So the whole
+// image is decoded and its structure walked before anything is written:
+// JPEG markers and scan data up to the end marker, PNG chunks with their CRCs,
+// WebP's RIFF sizes. With image_sha256 the bytes are also compared against
+// the hash of the original file, which catches every alteration. Each of
+// these is a generator that yields every few kilobytes, so the caller can
+// pause between slices.
+
+const DECODE_STEP_CHARS = 8000;
+const SCAN_STEP_BYTES = 8192;
+const SHA_STEP_BLOCKS = 24;
+
+function* decodeBase64(data) {
+  const pad = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+  const bytes = new Uint8Array((data.length / 4) * 3 - pad);
+  let pos = 0;
+  for (let start = 0; start < data.length; start += DECODE_STEP_CHARS) {
+    const end = Math.min(data.length, start + DECODE_STEP_CHARS);
+    for (let i = start; i < end; i += 4) {
+      const a = B64_VALUES[data.charCodeAt(i)];
+      const b = B64_VALUES[data.charCodeAt(i + 1)];
+      const c = B64_VALUES[data.charCodeAt(i + 2)];
+      const d = B64_VALUES[data.charCodeAt(i + 3)];
+      bytes[pos++] = (a << 2) | (b >> 4);
+      if (c >= 0) bytes[pos++] = ((b & 15) << 4) | (c >> 2);
+      if (d >= 0) bytes[pos++] = ((c & 3) << 6) | d;
+    }
+    yield;
+  }
+  return bytes;
+}
+
+const DAMAGED = "is damaged or was altered on the way";
+
+// Markers that may follow 0xFF outside scan data: SOFn/DHT/DAC (C0-CF),
+// RSTn (D0-D7), EOI, SOS, DQT, DNL, DRI, DHP, EXP (D9-DF), APPn (E0-EF),
+// JPGn (F0-FD), COM (FE), TEM (01). Everything else is reserved.
+function jpegMarkerKnown(m) {
+  return m === 0x01 || (m >= 0xc0 && m <= 0xd7) || (m >= 0xd9 && m <= 0xfe);
+}
+
+function* checkJpeg(bytes) {
+  const n = bytes.length;
+  let i = 2;
+  let counted = 0;
+  for (;;) {
+    if (i >= n) throw new Error(`${DAMAGED}: it ends without JPEG's end marker (cut off, or characters were lost)`);
+    if (bytes[i] !== 0xff) throw new Error(`${DAMAGED}: no JPEG marker at byte ${i}`);
+    while (i + 1 < n && bytes[i + 1] === 0xff) i++;
+    const marker = bytes[i + 1];
+    if (!jpegMarkerKnown(marker)) throw new Error(`${DAMAGED}: invalid JPEG marker at byte ${i}`);
+    if (marker === 0xd9) return;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+    if (i + 3 >= n) throw new Error(`${DAMAGED}: it ends inside a JPEG segment`);
+    const len = (bytes[i + 2] << 8) | bytes[i + 3];
+    if (len < 2 || i + 2 + len > n) throw new Error(`${DAMAGED}: a JPEG segment at byte ${i} runs past the end`);
+    i += 2 + len;
+    if (marker !== 0xda) continue;
+    // Scan data: 0xFF must be stuffed (FF 00), a restart marker, fill, or
+    // the next marker, which ends the scan.
+    for (;;) {
+      if (i >= n) break;
+      if (bytes[i] === 0xff) {
+        const next = i + 1 < n ? bytes[i + 1] : -1;
+        if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) { i += 2; continue; }
+        if (next === 0xff) { i++; continue; }
+        break;
+      }
+      i++;
+      if (++counted >= SCAN_STEP_BYTES) { counted = 0; yield; }
+    }
+  }
+}
+
+const CRC_TABLE = (() => {
+  const t = new Int32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c;
+  }
+  return t;
+})();
+
+function* checkPng(bytes) {
+  const n = bytes.length;
+  const be32 = (i) => ((bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3]) >>> 0;
+  let i = 8;
+  let counted = 0;
+  for (;;) {
+    if (i + 12 > n) throw new Error(`${DAMAGED}: it ends without PNG's IEND chunk (cut off, or characters were lost)`);
+    const len = be32(i);
+    if (i + 12 + len > n) throw new Error(`${DAMAGED}: a PNG chunk at byte ${i} runs past the end`);
+    let crc = -1;
+    for (let k = i + 4, end = i + 8 + len; k < end; k++) {
+      crc = CRC_TABLE[(crc ^ bytes[k]) & 0xff] ^ (crc >>> 8);
+      if (++counted >= SCAN_STEP_BYTES) { counted = 0; yield; }
+    }
+    if (((crc ^ -1) >>> 0) !== be32(i + 8 + len)) throw new Error(`${DAMAGED}: a PNG chunk at byte ${i} fails its checksum`);
+    const type = String.fromCharCode(bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7]);
+    i += 12 + len;
+    if (type === "IEND") return;
+  }
+}
+
+function checkWebp(bytes) {
+  const n = bytes.length;
+  const le32 = (i) => (bytes[i] | (bytes[i + 1] << 8) | (bytes[i + 2] << 16) | (bytes[i + 3] << 24)) >>> 0;
+  if (le32(4) + 8 !== n) throw new Error(`${DAMAGED}: WebP says ${le32(4) + 8} bytes, it has ${n}`);
+  let i = 12;
+  while (i < n) {
+    if (i + 8 > n) throw new Error(`${DAMAGED}: it ends inside a WebP chunk header`);
+    i += 8 + le32(i + 4) + (le32(i + 4) & 1);
+  }
+  if (i !== n) throw new Error(`${DAMAGED}: a WebP chunk runs past the end`);
+}
+
+const SHA256_K = new Int32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+// SHA-256 of the bytes as lower-case hex.
+function* sha256Hex(bytes) {
+  const n = bytes.length;
+  const blocks = Math.ceil((n + 9) / 64);
+  const msg = new Uint8Array(blocks * 64);
+  msg.set(bytes);
+  msg[n] = 0x80;
+  const bits = n * 8;
+  msg[msg.length - 4] = (bits >>> 24) & 0xff;
+  msg[msg.length - 3] = (bits >>> 16) & 0xff;
+  msg[msg.length - 2] = (bits >>> 8) & 0xff;
+  msg[msg.length - 1] = bits & 0xff;
+  msg[msg.length - 5] = Math.floor(n / 0x20000000) & 0xff;
+  const h = new Int32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
+  const w = new Int32Array(64);
+  for (let blk = 0; blk < blocks; blk++) {
+    const o = blk * 64;
+    for (let t = 0; t < 16; t++) w[t] = (msg[o + 4 * t] << 24) | (msg[o + 4 * t + 1] << 16) | (msg[o + 4 * t + 2] << 8) | msg[o + 4 * t + 3];
+    for (let t = 16; t < 64; t++) {
+      const x = w[t - 15];
+      const y = w[t - 2];
+      const s0 = ((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3);
+      const s1 = ((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10);
+      w[t] = (w[t - 16] + s0 + w[t - 7] + s1) | 0;
+    }
+    let a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], k = h[7];
+    for (let t = 0; t < 64; t++) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const t1 = (k + S1 + ((e & f) ^ (~e & g)) + SHA256_K[t] + w[t]) | 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      k = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    h[0] = (h[0] + a) | 0; h[1] = (h[1] + b) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0;
+    h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + k) | 0;
+    if ((blk + 1) % SHA_STEP_BLOCKS === 0) yield;
+  }
+  let hex = "";
+  for (let i = 0; i < 8; i++) hex += (h[i] >>> 0).toString(16).padStart(8, "0");
+  return hex;
+}
+
+// The whole check of a clean, padded payload of a known type. Throws with
+// the reason; returns the hash when one was asked for.
+function* verifyImage(data, mime, expectedSha) {
+  const bytes = yield* decodeBase64(data);
+  if (mime === "image/jpeg") yield* checkJpeg(bytes);
+  else if (mime === "image/png") yield* checkPng(bytes);
+  else if (mime === "image/webp") checkWebp(bytes);
+  if (!expectedSha) return null;
+  const actual = yield* sha256Hex(bytes);
+  if (actual !== expectedSha.toLowerCase()) {
+    throw new Error(`${DAMAGED}: its SHA-256 is ${actual}, not ${expectedSha.toLowerCase()} - characters changed while it was copied. Send it again, ideally smaller`);
+  }
+  return actual;
+}
+
+// Runs a generator to the end on a sync loop (tests, and small inputs).
+function runSync(gen) {
+  for (;;) {
+    const r = gen.next();
+    if (r.done) return r.value;
+  }
 }
 
 // After the payload is clean: type check, the data URL, its size limit.
@@ -1780,6 +1986,12 @@ const BUSY_STATES = new Set([
   "cleaning", "descaling", "calibration", "airPurge", "selfTest", "fwUpgrade", "busy",
 ]);
 const SCALE_PROBE_ID = "decaid-mcp-scale-probe";
+// No state means Decaid has no connection to the machine: it is switched off,
+// or Decaid is still connecting (about a minute after Decaid starts). Nothing
+// can brew under Decaid's control then - no scale, no stop-at-weight, no
+// recording - so the plugin's work cannot disturb a shot, and tools are not
+// held back. Once the machine connects, its real state counts again.
+const NO_MACHINE_NOTE = "Decaid has no connection to the machine (switched off, or still connecting after Decaid started). Nothing brews under Decaid's control, so no tool is held back.";
 
 function createDecaid(deps, state) {
   async function request(slicer, method, path, body) {
@@ -1908,7 +2120,7 @@ const TOOLS = [
   {
     name: "list_beans",
     kind: "light",
-    description: "Beans with their batches nested: roast age, active age (frost-corrected), frost state and source, weights.",
+    description: "Beans with their batches nested: roast age, active age (frost-corrected; null without a roast date), frost state and source, weights, notes (first 200 characters), and how Beanie shows the coffee. Archived beans and batches only with include_archived.",
     inputSchema: { type: "object", properties: { include_archived: { type: "boolean", default: false } }, additionalProperties: false },
   },
   {
@@ -1955,7 +2167,7 @@ const TOOLS = [
   {
     name: "set_bean_appearance",
     kind: "write",
-    description: "Set how Beanie shows a coffee: display name, icon and photo (stored on the bean, so every batch of it looks the same). Give only what changes. image: a data URL (data:image/jpeg;base64,...) or bare base64 of a JPEG, PNG or WebP, at most 150,000 characters - the plugin cannot shrink images, so make a thumbnail of at most 480 px (JPEG quality about 0.8) first, as Beanie does. Sending an image switches Beanie to the photo, image null removes it and switches to the icon, choosing an icon switches to the icon; mode overrides that. Read back after writing. Refused while the machine is busy.",
+    description: "Set how the Beanie skin shows a coffee: display name, icon and photo (stored on the bean in extras.beanie, so every batch of it looks the same; other skins such as Streamline ignore it, and nothing else about the bean changes). Give only what changes. image: a data URL (data:image/jpeg;base64,...) or bare base64 of a JPEG, PNG or WebP, at most 150,000 characters. The plugin cannot shrink images: make a small thumbnail first, about 320 px on the longest edge, JPEG quality about 0.75 (roughly 10,000-20,000 characters). The base64 is copied character by character into this call, and long strings can arrive altered: also pass image_sha256, the SHA-256 of the thumbnail file, and the write only happens if the bytes match. Every photo is decoded and its structure checked before writing. Sending an image switches Beanie to the photo, image null removes it and switches to the icon, choosing an icon switches to the icon; mode overrides that. Read back after writing. Refused while the machine is busy.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1963,6 +2175,7 @@ const TOOLS = [
         display_name: { type: ["string", "null"], description: "shown instead of roaster/bean; null or empty clears it" },
         icon: { type: ["string", "null"], enum: [...COFFEE_ICONS, null], description: "null lets Beanie pick one" },
         image: { type: ["string", "null"], description: "data URL or base64 of the photo; null removes it" },
+        image_sha256: { type: "string", pattern: "^[0-9a-fA-F]{64}$", description: "hex SHA-256 of the image file (sha256sum, Get-FileHash, hashlib); the photo is only written if it matches" },
         mode: { enum: ["icon", "photo"], description: "which of the two Beanie shows" },
       },
       required: ["id"],
@@ -1987,7 +2200,7 @@ const TOOLS = [
   {
     name: "update_batch",
     kind: "write",
-    description: "Change fields of a batch (same fields as create_batch) and/or record a freeze or thaw: frost {type: \"frozen\"|\"thawed\", at?: ISO date or date-time, default now}. Frost is written in both Beanie's and DYE2's formats. Older freeze cycles are corrected in Beanie.",
+    description: "Change fields of a batch (same fields as create_batch) and/or record a freeze or thaw: frost {type: \"frozen\"|\"thawed\", at?: ISO date or date-time, default now}. Frost is written in Decaid's own fields (freezeDate, unfreezeDate, frozen, which DYE2 and other skins read) and in Beanie's event list. A bare date keeps the time of day of the event it re-times, or the current time, in UTC - as Beanie's date field does - so the stored day is the day given. Older freeze cycles are corrected in Beanie.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2067,7 +2280,7 @@ function createTools(deps, state) {
       return {
         plugin: { id: PLUGIN_ID, version: PLUGIN_VERSION },
         decaid: info.body ? info.body.fullVersion || info.body.version : null,
-        machine: s ? { state: s.state, substate: s.substate, busy: BUSY_STATES.has(s.state) } : { state: null, busy: false, note: "no machine state available" },
+        machine: s ? { state: s.state, substate: s.substate, busy: BUSY_STATES.has(s.state) } : { state: null, busy: false, note: NO_MACHINE_NOTE },
         rating_scale: scale,
         last_heavy_call: state.lastHeavy || null,
         last_calls: state.lastCalls || {},
@@ -2217,10 +2430,14 @@ function createTools(deps, state) {
     },
 
     async list_beans(args, slicer) {
-      const beans = (await decaid.ok(slicer, "GET", "/api/v1/beans")) || [];
-      const batches = (await decaid.ok(slicer, "GET", "/api/v1/bean-batches")) || [];
-      const nowMs = deps.now();
+      // Decaid's lists leave out archived beans (with all their batches) and
+      // archived batches unless asked. Beanie's "delete" archives a bean;
+      // other skins may do the same.
       const withArchived = !!args.include_archived;
+      const archivedQuery = withArchived ? "?includeArchived=true" : "";
+      const beans = (await decaid.ok(slicer, "GET", `/api/v1/beans${archivedQuery}`)) || [];
+      const batches = (await decaid.ok(slicer, "GET", `/api/v1/bean-batches${archivedQuery}`)) || [];
+      const nowMs = deps.now();
       const byBean = new Map();
       const allByBean = new Map();
       for (const b of batches) {
@@ -2229,7 +2446,7 @@ function createTools(deps, state) {
         if (!withArchived && b.archived) continue;
         if (!byBean.has(b.beanId)) byBean.set(b.beanId, []);
         const ages = batchAges(b, nowMs);
-        byBean.get(b.beanId).push({
+        const item = {
           id: b.id,
           roast_date: b.roastDate ? String(b.roastDate).slice(0, 10) : null,
           roast_age_days: ages.roast_age_days,
@@ -2238,7 +2455,10 @@ function createTools(deps, state) {
           weight_g: toNumber(b.weight),
           weight_remaining_g: toNumber(b.weightRemaining),
           archived: !!b.archived,
-        });
+        };
+        const batchNotes = firstChars(toText(b.notes), NOTES_BRIEF_CHARS);
+        if (batchNotes) item.notes = batchNotes;
+        byBean.get(b.beanId).push(item);
       }
       const out = [];
       for (const bean of beans) {
@@ -2246,6 +2466,8 @@ function createTools(deps, state) {
         const entry = { id: bean.id, name: bean.name || null, roaster: bean.roaster || null };
         for (const k of ["country", "region", "producer", "processing", "species"]) if (bean[k]) entry[k] = bean[k];
         if (bean.decaf) entry.decaf = true;
+        const beanNotes = firstChars(toText(bean.notes), NOTES_BRIEF_CHARS);
+        if (beanNotes) entry.notes = beanNotes;
         if (bean.archived) entry.archived = true;
         const appearance = appearancePublic(beanAppearanceOf(bean, allByBean.get(bean.id)));
         if (appearance) entry.appearance = appearance;
@@ -2264,9 +2486,17 @@ function createTools(deps, state) {
       const ages = batchAges(batch, deps.now());
       const fields = Object.assign({}, batch);
       delete fields.extras;
+      const beanBody = bean && bean.status === 200 && bean.body ? bean.body : null;
+      // Decaid keeps archived objects reachable by id; list_beans hides them
+      // unless include_archived. Say so, so that both views agree.
+      const notices = [];
+      if (beanBody && beanBody.archived) notices.push("The bean is archived in Decaid (a skin's delete may only archive it; Decaid keeps its batches). list_beans shows it only with include_archived.");
+      else if (batch.archived) notices.push("The batch is archived. list_beans shows it only with include_archived.");
+      if (batch.beanId && !beanBody) notices.push("The bean of this batch was not found.");
       return {
         batch: fields,
-        bean: bean && bean.status === 200 && bean.body ? { id: bean.body.id, name: bean.body.name || null, roaster: bean.body.roaster || null } : null,
+        bean: beanBody ? Object.assign({ id: beanBody.id, name: beanBody.name || null, roaster: beanBody.roaster || null }, beanBody.archived ? { archived: true } : {}) : null,
+        notices: notices.length ? notices : undefined,
         roast_age_days: ages.roast_age_days,
         active_age_days: ages.active_age_days,
         frost: frostPublic(ages.frost),
@@ -2379,6 +2609,12 @@ function createTools(deps, state) {
         else problems.push(`icon: ${JSON.stringify(args.icon)} is not one of Beanie's icons (${COFFEE_ICONS.join(", ")}) or null`);
       }
       if ("mode" in args && !["icon", "photo"].includes(args.mode)) problems.push('mode: "icon" or "photo" is expected');
+      let sha = null;
+      if (args.image_sha256 !== undefined && args.image_sha256 !== null) {
+        if (typeof args.image === "string" && typeof args.image_sha256 === "string" && /^[0-9a-fA-F]{64}$/.test(args.image_sha256.trim())) sha = args.image_sha256.trim();
+        else if (typeof args.image !== "string") problems.push("image_sha256 belongs to an image - send image as well");
+        else problems.push("image_sha256: 64 hex characters (the SHA-256 of the image file) are expected");
+      }
       let photo = null;
       if ("image" in args) {
         if (args.image === null) patch.image = null;
@@ -2389,7 +2625,16 @@ function createTools(deps, state) {
             for (let i = 0; i < data.length; i += IMAGE_CHUNK_CHARS) {
               pieces.push(await slicer.run("image check", () => cleanBase64Chunk(data.slice(i, i + IMAGE_CHUNK_CHARS))));
             }
-            photo = await slicer.run("image header", () => finishImage(declared, pieces.join("")));
+            const clean = pieces.join("");
+            photo = await slicer.run("image header", () => finishImage(declared, clean));
+            const check = verifyImage(clean, photo.mime, sha);
+            slicer.stage("image verify");
+            let step;
+            while (!(step = check.next()).done) await slicer.pause();
+            photo.sha256 = step.value;
+            if (!sha && photo.chars > CHAT_SAFE_IMAGE_CHARS) {
+              photo.warnings.push(`The photo is ${photo.chars} characters. Long base64 copied into a call can arrive altered without breaking the image's structure; pass image_sha256 to rule that out, or send a smaller photo (about ${CHAT_THUMB_EDGE} px).`);
+            }
             patch.image = photo.dataUrl;
           } catch (e) {
             if (e && e.isDeadline) throw e;
@@ -2424,7 +2669,7 @@ function createTools(deps, state) {
       for (const side of [out.before, out.after]) if (side && "image" in side) side.image = imageBrief(side.image);
       out.appearance = appearancePublic(afterAppearance);
       if (photo) {
-        out.photo = { mime: photo.mime, bytes: photo.bytes, chars: photo.chars, width: photo.width, height: photo.height };
+        out.photo = { mime: photo.mime, bytes: photo.bytes, chars: photo.chars, width: photo.width, height: photo.height, verified: photo.sha256 ? "structure and sha256" : "structure" };
         if (photo.warnings.length) out.warnings = photo.warnings;
       }
       return out;
@@ -2497,14 +2742,14 @@ function createTools(deps, state) {
 // ============================================================ 13 mcp
 
 const PLUGIN_ID = "decaid-mcp.reaplugin";
-const PLUGIN_VERSION = "0.2.0";
+const PLUGIN_VERSION = "0.3.0";
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"];
 
 const INSTRUCTIONS = [
   "Espresso data from Decaid on the tablet at a Decent DE1. Decaid is the only store: every answer is read live.",
   "UNITS (never repeated per field): pressure bar, flow ml/s, weight and dose g, temperature C, time s. Shot timestamps are tablet local time; elapsed times count from the first data point.",
   "ONLY NATIVE SHOTS: shots imported from the de1app (ids starting with de1app-) are not visible.",
-  "BUSY MACHINE: get_shot, compare_shots, stats and every write tool are refused while the machine brews, steams, pours hot water, rinses or runs maintenance - say so and ask again after the shot. status, list_shots, list_beans, get_batch and get_workflow keep working.",
+  "BUSY MACHINE: get_shot, compare_shots, stats and every write tool are refused while the machine brews, steams, pours hot water, rinses or runs maintenance - say so and ask again after the shot. status, list_shots, list_beans, get_batch and get_workflow keep working. A missing machine state (machine off, or Decaid still connecting) does not hold anything back: nothing can brew under Decaid's control then.",
   "pi_end = end of preinfusion. pi_end_source: substate (reported by the machine), profile_frame (step boundary before the pressure anchor), heuristic (60 % of max pressure; approximate).",
   "peak_pressure_infusion is the maximum up to pi_end + 2 s (how the puck was built); max_pressure_global is the whole shot. Do not read one against the other.",
   "warnings: a non-empty list means a metric is unreliable; the affected field is null, not 0.",
@@ -2512,8 +2757,8 @@ const INSTRUCTIONS = [
   "channeling: five indicators - pressure_dip, flow_instability, flow_divergence, early_drops, resistance_trend. risk high = 2+ fired, elevated = 1, low = 0. An indicator that could not be computed is missing from based_on, never counted as passing.",
   "profile_compliance: deviation from the profile's own targets, judged only where that channel is held; phases follow the machine's profile frames.",
   "RATINGS are on the tablet's scale (rating_scale 0-100 or 0-10, detected automatically). On 0-100, values 1-10 are refused when writing.",
-  "FROST: batches carry frost data in Beanie's event list and DYE2's date fields. Events win when reading; writes update both. active_age_days subtracts frozen time.",
-  "APPEARANCE: Beanie shows a coffee with a display name and an icon or a photo (bean.extras.beanie, the same for every batch). list_beans says whether a photo is shown; set_bean_appearance changes it. Photos must arrive as a thumbnail of about 480 px (at most 150,000 characters as a data URL): the plugin cannot shrink them.",
+  "FROST: batches carry frost data in Decaid's own date fields (freezeDate/unfreezeDate, as DYE2 and other skins use them) and in Beanie's event list. Events win when reading; writes update both. active_age_days subtracts frozen time; without a roast date it is null.",
+  "APPEARANCE: the Beanie skin shows a coffee with a display name and an icon or a photo (bean.extras.beanie, the same for every batch); other skins ignore it. list_beans says whether a photo is shown; set_bean_appearance changes it. The plugin cannot shrink photos: send a thumbnail of about 320 px (JPEG ~0.75) and its SHA-256 as image_sha256, because long base64 can change while it is copied into the call.",
   "stats uses list metadata only and has no shot time; get_shot and compare_shots have it (duration_s).",
 ].join("\n");
 
@@ -2629,7 +2874,7 @@ createPlugin.internals = {
   shotSummary, profileSummary, profileBrief, profileContentKey, profileNotice, isNative,
   statsRow, isRealShot, summarise, parsePeriod, localIso, sameSetting,
   eventsOf, frostOf, batchAges, frostWrite, validateFields, writeOutcome, sameValue,
-  COFFEE_ICONS, MAX_IMAGE_CHARS, beanAppearanceOf, appearancePublic, splitImage, cleanBase64Chunk, finishImage, sniffImage, base64Head,
+  COFFEE_ICONS, MAX_IMAGE_CHARS, beanAppearanceOf, appearancePublic, splitImage, cleanBase64Chunk, finishImage, sniffImage, base64Head, verifyImage, sha256Hex, runSync, decodeBase64,
   createSlicer, createTools, createMcp, TOOLS, BUSY_STATES, INSTRUCTIONS,
   SLICE_TARGET_MS, SLICE_CEILING_MS, TOOL_DEADLINE_MS, PLUGIN_VERSION,
 };

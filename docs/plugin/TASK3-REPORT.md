@@ -143,6 +143,44 @@ After that, delete the `spike-plugin` branch (operator decision, Task 1).
 | 6 | Scale probe | `PUT /shots/decaid-mcp-scale-probe` (nonexistent id), once per plugin load | – | Nothing is stored (404) |
 | 7 | GitHub | Branches `task-3-core`, `main` (fast-forwarded), `stable` (new) pushed. Branch protection on `stable` | – | Intended |
 | 8 | Claude Code local config | MCP server `decaid` added for this project | `claude mcp remove decaid` | **Kept** for the pending acceptance items |
+| 9 | Bean `PROBE-Foto` (`cc4106d1…`) and batch (`52c7d2cf…`), from the 0.2.0 tablet test | Created, photo/icon/frost tests, then "deleted" in Beanie | `DELETE` both | **Still in Decaid**: Beanie's delete only archived the bean (`archived: true`); the batch is not archived. Hard delete pending the operator's go |
 
 No real bean, batch or profile was written. The only real shot written is
 item 5, with the operator's approval.
+
+## 7. Tablet test of 0.2.0 (6 December 2026)
+
+Decaid 0.9.3+3265, run by the operator through the claude.ai connector
+(published via Cloudflare Tunnel + Access). All 17 steps passed:
+
+| Step | Result |
+|------|--------|
+| A1-A10 photo, icon, mode, read-back, refusals | OK. A 143×240 JPEG arrived byte-exact |
+| B1 frost via the plugin | OK. Events and Decaid's fields; roast age 20 → active age 10 |
+| B2 busy guard during a rinse | OK. `get_shot`, `stats`, `update_shot`, `set_bean_appearance` refused, nothing written. Refusals 5-25 ms |
+| B3 light tools during a rinse | OK. `list_shots` 451 ms, `list_beans` 502 ms |
+| B4 machine off | OK. Front button: `sleeping`. Rear switch: state `null` with a note; `get_shot` 72 ms |
+| B5 Decaid force-closed | OK. Plugin back after ~15 s, machine state after ~1-1.5 min |
+| C1 claude.ai connector | OK |
+
+`over_ceiling` was empty in every call. Findings and what 0.3.0 does about them:
+
+1. **Unknown machine state does not block.** Kept, with a reason now given in
+   `status`: without a machine connection nothing brews under Decaid's control
+   (no scale, no stop-at-weight, no recording), so the plugin cannot disturb a
+   shot. Blocking would lock every analysis while the machine is switched off.
+   Once the machine connects, its real state counts.
+2. **"Deleted" beans reachable by id.** Beanie's delete archives the bean;
+   Decaid's lists hide archived beans with their batches. This also showed a
+   bug: `list_beans include_archived` never showed archived beans, because
+   Decaid needs `?includeArchived=true`. Fixed. `get_batch` now marks an
+   archived bean or batch.
+3. **Frost date gets a time of day.** Intended: Beanie's own date field does
+   exactly this (UTC date plus the previous event's time, or now). Documented.
+4. **Photo copied wrong.** 19,160 characters arrived 5 longer. The old padding
+   check would have refused that one, but an aligned change would have passed.
+   0.3.0 decodes every photo in full and checks its structure to the end, takes
+   an optional `image_sha256`, and recommends ~320 px thumbnails. An image URL
+   is not possible: the plugin can reach only Decaid's API and has no canvas.
+5. `list_beans` now carries notes (200 characters). `active_age_days` without a
+   roast date is documented as `null`.

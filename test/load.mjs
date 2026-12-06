@@ -79,7 +79,9 @@ export function fakeDecaid(options = {}) {
       if (method === "GET") return [200, shot];
       if (method === "PUT") { deepMerge(shot, body); return [200, shot]; }
     }
-    if (method === "GET" && p === "/api/v1/beans") return [200, [...store.beans.values()]];
+    // Like Decaid: archived beans, their batches and archived batches only with includeArchived=true.
+    const withArchived = q.get("includeArchived") === "true";
+    if (method === "GET" && p === "/api/v1/beans") return [200, [...store.beans.values()].filter((b) => withArchived || !b.archived)];
     if (method === "POST" && p === "/api/v1/beans") {
       const bean = { id: newId(), ...body, decaf: body.decaf || false, archived: false };
       store.beans.set(bean.id, bean);
@@ -100,7 +102,9 @@ export function fakeDecaid(options = {}) {
       store.batches.set(batch.id, batch);
       return [201, batch];
     }
-    if (method === "GET" && p === "/api/v1/bean-batches") return [200, [...store.batches.values()]];
+    if (method === "GET" && p === "/api/v1/bean-batches") {
+      return [200, [...store.batches.values()].filter((b) => withArchived || (!b.archived && !store.beans.get(b.beanId)?.archived))];
+    }
     if ((m = /^\/api\/v1\/bean-batches\/([^/]+)$/.exec(p))) {
       const batch = store.batches.get(decodeURIComponent(m[1]));
       if (!batch) return [404, { error: "Batch not found" }];

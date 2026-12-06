@@ -50,7 +50,7 @@ test("a JPEG photo is stored as Beanie stores it, other extras keys survive, and
   });
   assert.deepEqual(r.data.changed.sort(), ["appearanceMode", "image"]);
   assert.deepEqual(r.data.not_taken, []);
-  assert.deepEqual(r.data.photo, { mime: "image/jpeg", bytes: 5785, chars: 23 + JPEG_480.length, width: 480, height: 360 });
+  assert.deepEqual(r.data.photo, { mime: "image/jpeg", bytes: 5785, chars: 23 + JPEG_480.length, width: 480, height: 360, verified: "structure" });
   assert.deepEqual(r.data.after.image, { mime: "image/jpeg", chars: 23 + JPEG_480.length });
   assert.equal(r.data.warnings, undefined);
   assert.deepEqual(r.data.appearance, { photo: "shown" });
@@ -68,7 +68,7 @@ test("bare base64, line breaks and image/jpg are accepted; the type comes from t
   assert.equal(s.decaid.store.beans.get(BEAN.id).extras.beanie.image, `data:image/jpeg;base64,${JPEG_480}`);
   assert.equal((await s.call("set_bean_appearance", { id: BEAN.id, image: `data:image/jpg;base64,${JPEG_480}` })).isError, false);
   const webp = await s.call("set_bean_appearance", { id: BEAN.id, image: WEBP_1 });
-  assert.deepEqual(webp.data.photo, { mime: "image/webp", bytes: 34, chars: 23 + WEBP_1.length, width: 1, height: 1 });
+  assert.deepEqual(webp.data.photo, { mime: "image/webp", bytes: 34, chars: 23 + WEBP_1.length, width: 1, height: 1, verified: "structure" });
 });
 
 test("broken or foreign images are refused before anything is written", async () => {
@@ -100,7 +100,7 @@ test("size: Beanie's 150,000-character limit, with a shrink hint; a large but sm
   const over = noisePng(200, 200);
   assert.ok(over.length > I.MAX_IMAGE_CHARS && over.length < I.MAX_IMAGE_CHARS * 1.5, String(over.length));
   const r = await s.call("set_bean_appearance", { id: BEAN.id, image: over });
-  assert.match(r.text, /characters as a data URL, Beanie keeps at most 150000 - shrink it to at most 480 px/);
+  assert.match(r.text, /characters as a data URL, Beanie keeps at most 150000 - shrink it to about 320 px/);
   const huge = await s.call("set_bean_appearance", { id: BEAN.id, image: "A".repeat(300000) });
   assert.match(huge.text, /300000 characters, Beanie keeps at most 150000/);
   assert.equal(writes(s).length, 1);

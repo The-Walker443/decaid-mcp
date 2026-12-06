@@ -19,8 +19,8 @@ every answer is read live from it.
 | `get_shot` | One shot with full diagnostics (see below), curve shape, profile summary; the raw curve on request |
 | `compare_shots` | 2-4 shots side by side, with deltas and a notice when the profiles differ |
 | `stats` | A period (for example `30d`, `4w`, or since a date): counts, dose, yield, ratio, grind settings per bean, ratings, top beans and profiles, batch usage |
-| `list_beans` | Beans with their batches, roast age and active age (freezer time subtracted), and how Beanie shows them (name, icon, photo) |
-| `get_batch` | One batch with its frost history and latest shots |
+| `list_beans` | Beans with their batches, roast age and active age (freezer time subtracted), notes, and how Beanie shows them (name, icon, photo); archived ones on request |
+| `get_batch` | One batch with its frost history and latest shots; says when the batch or its bean is archived |
 | `get_workflow` | What is set up right now: dose, yield, grind, batch, profile summary |
 | `update_shot` | Rating (0-100 or 0-10, detected automatically) and notes |
 | `set_workflow` | Grind setting, target dose, target yield, batch |
@@ -133,7 +133,10 @@ Decaid's unauthenticated API answers next to it anyway.
   `get_shot`, `compare_shots`, `stats` and every write tool. `status`,
   `list_shots`, `list_beans`, `get_batch` and `get_workflow` keep working.
   Plugins run on Decaid's main thread, and Decaid itself pauses about 200 ms
-  for every page of shots it serves.
+  for every page of shots it serves. When Decaid has no machine state (the
+  machine is switched off, or Decaid is still connecting, about a minute after
+  it starts), nothing is held back: nothing can brew under Decaid's control
+  then. `status` says so in `machine.note`.
 - **Main thread.** The plugin computes in slices of a few milliseconds and
   hands control back to Decaid in between. Measured on a tablet: at most
   6 ms per slice. A shot's full diagnostics take about 0.2 s, and four shots
@@ -148,8 +151,15 @@ Decaid's unauthenticated API answers next to it anyway.
 - **Freezer data.** Beanie keeps freeze and thaw events in the batch's
   `extras.storageEvents`. DYE2 keeps `freezeDate`/`unfreezeDate`. The plugin
   reads the events first and writes both formats, so every app sees the same
-  thing. A contradiction between them is shown, not hidden. Older freeze cycles
+  thing. A bare date (`2026-11-26`) keeps the time of day of the event it
+  re-times, or the current time, in UTC, exactly as Beanie's date field does;
+  the stored day is the day given. `active_age_days` needs a roast date and is
+  `null` without one. A contradiction between them is shown, not hidden. Older freeze cycles
   are corrected in Beanie.
+- **Archived beans and batches.** Decaid's lists leave them out, and so does
+  `list_beans` unless `include_archived` is set. Deleting a coffee in Beanie
+  only archives the bean; its batches stay. `get_batch` still finds them by id
+  and says that they are archived.
 - **Batch writes** keep other apps' keys in `extras`. Decaid replaces `extras`
   as a whole, so the plugin merges first.
 - **Workflow batch.** Setting a batch also writes the coffee name and roaster.
@@ -163,20 +173,34 @@ Decaid's unauthenticated API answers next to it anyway.
     overrides both.
   - The photo is sent as a data URL or bare base64 (JPEG, PNG or WebP), at
     most 150,000 characters, which is Beanie's own limit.
-  - **The plugin cannot shrink images** (the plugin runtime has no canvas).
-    Make a thumbnail first, as Beanie does: at most 480 px on the longest
-    edge, JPEG quality about 0.8. That is typically 20-60 kB. Claude Code can
-    do this from a local file with a short script (Pillow, ImageMagick or
-    .NET `System.Drawing`) before calling the tool.
-  - A photo is checked in pieces (alphabet, padding, type from the first
-    bytes, size from the header) before anything is written. Results never
-    echo the image, only its type and size.
+  - **The plugin cannot shrink images** (the plugin runtime has no canvas, and
+    it can only reach Decaid's API, so it cannot fetch an image URL either).
+    Make a small thumbnail first: about 320 px on the longest edge, JPEG
+    quality about 0.75, roughly 10,000-20,000 characters. Claude Code can do
+    this from a local file with a short script (Pillow, ImageMagick or .NET
+    `System.Drawing`) before calling the tool.
+  - **Pass `image_sha256`**, the SHA-256 of the thumbnail file. The model
+    copies the base64 into the call character by character, and long,
+    repetitive stretches can arrive altered (tablet test: 19,160 characters
+    arrived 5 characters longer; 11,848 arrived exact). With the hash, the
+    photo is written only if its bytes match. Without it, a photo over 20,000
+    characters gets a warning.
+  - Every photo is decoded in full and checked in slices before anything is
+    written: alphabet and padding, type from the first bytes, size from the
+    header, and the structure to the end (JPEG markers and scan data up to the
+    end marker, PNG chunk checksums, WebP sizes). A cut-off image fails that
+    check; an image altered in the middle is only caught by the hash. Results
+    never echo the image, only its type, size and what was verified.
   - `list_beans` reports `photo: "shown"` or `"saved, icon shown"` and does
     not send image data. Every saved photo still travels in Decaid's bean
     list, which the plugin parses in one piece. That costs a few
     milliseconds per photo on the tablet (estimated, not measured there).
 - **Decaid versions.** Built against 0.8.6. Every read tool and the photo
-  writes were checked against 0.9.3.
+  writes were checked against 0.9.3 (tablet test, 6 December 2026).
+- **Skins.** The plugin works with Decaid's own data and does not need any
+  skin: Streamline, Beanie or another. Beanie's additions (the frost event
+  list, a coffee's name, icon and photo) are written next to Decaid's own
+  fields, in `extras`, and other skins ignore them.
 - **Limits of Decaid 0.8.6:**
   - requests up to 1 MiB;
   - every call must finish within 30 s (the plugin stops itself at 25 s);
