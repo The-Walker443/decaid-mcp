@@ -1364,6 +1364,7 @@ const RULES = {
       createdAt: "Decaid sets this itself.",
       updatedAt: "Decaid sets this itself.",
       archived: "Archiving happens in Decaid, not from here.",
+      extras: "Name, icon and photo go through set_bean_appearance; the other keys belong to other apps.",
     },
   },
   batch: {
@@ -1544,6 +1545,171 @@ function writeOutcome(sent, before, after) {
   return { changed, unchanged, not_taken: notTaken, before: before ? beforeOut : null, after: afterOut };
 }
 
+// ------------------------------------------------------------ appearance
+//
+// Beanie (v0.3.11+) keeps a coffee's look in bean.extras.beanie: displayName,
+// icon (one of COFFEE_ICONS; null = Beanie picks one), image (a data: URL,
+// JPEG/PNG/WebP, at most 150,000 characters) and appearanceMode ("icon" or
+// "photo"). Older Beanie builds kept it on a batch; the newest such batch is
+// the fallback, as in Beanie's beanAppearance(). Decaid interprets none of it.
+// The plugin cannot shrink images (no canvas in the plugin runtime): it takes
+// what Beanie itself would store, a thumbnail of about 480 px.
+
+const COFFEE_ICONS = [
+  "bean", "coffee", "heart", "star", "sun", "moon", "leaf", "flower-2", "tree-pine", "mountain", "flame", "snowflake",
+  "droplet", "waves", "cherry", "apple", "citrus", "cookie", "croissant", "cake-slice", "beaker", "rocket", "rainbow", "smile", "sparkles",
+];
+const MAX_IMAGE_CHARS = 150000;
+const BEANIE_THUMB_EDGE = 480;
+const MAX_DISPLAY_NAME_CHARS = 100;
+// Base64 is checked in pieces of this size, with a pause between them: one
+// regular expression over 150,000 characters is too long for one slice.
+const IMAGE_CHUNK_CHARS = 30000;
+const IMAGE_MIMES = ["image/jpeg", "image/png", "image/webp"];
+const IMAGE_PREFIX_RE = /^data:image\/(jpeg|png|webp);base64,/;
+
+function plainRecord(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function beanAppearanceOf(bean, batches) {
+  const legacy = (batches || [])
+    .filter((b) => Object.keys(plainRecord(b && b.extras && b.extras.beanie)).length > 0)
+    .sort((a, b) => (Date.parse(b.updatedAt || b.roastDate || "") || 0) - (Date.parse(a.updatedAt || a.roastDate || "") || 0))[0];
+  return Object.assign({}, plainRecord(legacy && legacy.extras.beanie), plainRecord(bean && bean.extras && bean.extras.beanie));
+}
+
+// A cheap check (prefix and length only) for reading; writes check every byte.
+function savedImage(value) {
+  return typeof value === "string" && value.length <= MAX_IMAGE_CHARS && IMAGE_PREFIX_RE.test(value) ? value : null;
+}
+
+// What list_beans shows: no image data, only whether Beanie shows a photo.
+function appearancePublic(appearance) {
+  const out = {};
+  const name = typeof appearance.displayName === "string" ? appearance.displayName.trim() : "";
+  if (name) out.display_name = name;
+  if (COFFEE_ICONS.includes(appearance.icon)) out.icon = appearance.icon;
+  if (savedImage(appearance.image)) out.photo = appearance.appearanceMode === "icon" ? "saved, icon shown" : "shown";
+  return Object.keys(out).length ? out : null;
+}
+
+// Stands in for an image in write results, which would otherwise echo it.
+function imageBrief(value) {
+  if (typeof value !== "string") return value === undefined ? null : value;
+  const m = IMAGE_PREFIX_RE.exec(value);
+  return { mime: m ? `image/${m[1]}` : null, chars: value.length };
+}
+
+// Splits `data:image/...;base64,<data>` or bare base64 into the declared type
+// and the payload. Throws with the reason.
+function splitImage(value) {
+  if (typeof value !== "string" || !value.trim()) throw new Error("a data: URL (data:image/jpeg;base64,...) or base64 text is expected");
+  // Generous early bound before any scanning; the exact limit comes later.
+  if (value.length > MAX_IMAGE_CHARS * 1.5) throw new Error(`${value.length} characters, Beanie keeps at most ${MAX_IMAGE_CHARS} - ${shrinkHint()}`);
+  const text = value.trim();
+  const m = /^data:([^;,]*)((?:;[^;,]*)*),/.exec(text.slice(0, 200));
+  if (!m) return { declared: null, data: text };
+  if (!/;base64$/i.test(m[2])) throw new Error("the data: URL must be base64-encoded (data:image/jpeg;base64,...)");
+  let declared = m[1].trim().toLowerCase();
+  if (declared === "image/jpg") declared = "image/jpeg";
+  if (!IMAGE_MIMES.includes(declared)) throw new Error(`${declared || "a missing type"} is not supported - JPEG, PNG or WebP is expected`);
+  return { declared, data: text.slice(m[0].length) };
+}
+
+function shrinkHint() {
+  return `shrink it to at most ${BEANIE_THUMB_EDGE} px on the longest edge as a JPEG (quality about 0.8), as Beanie does`;
+}
+
+// One piece of base64: whitespace removed, alphabet checked.
+function cleanBase64Chunk(piece) {
+  const clean = piece.replace(/\s+/g, "");
+  if (/[^A-Za-z0-9+/=]/.test(clean)) throw new Error("contains characters that are not base64");
+  return clean;
+}
+
+function checkBase64Padding(data) {
+  if (!data.length || data.length % 4 !== 0) throw new Error("is not complete base64 (its length is not a multiple of 4)");
+  const pad = data.indexOf("=");
+  if (pad !== -1 && (pad < data.length - 2 || /[^=]/.test(data.slice(pad)))) throw new Error("has base64 padding in the middle");
+}
+
+// Character code -> 6-bit value; -1 for "=" and anything else.
+const B64_VALUES = (() => {
+  const t = new Array(128).fill(-1);
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  for (let i = 0; i < 64; i++) t[alphabet.charCodeAt(i)] = i;
+  return t;
+})();
+
+// Decodes the first bytes only: enough for the header and dimensions. The
+// input is already checked base64; a table lookup keeps it cheap in QuickJS.
+function base64Head(data, maxBytes) {
+  const out = [];
+  const end = Math.min(data.length - (data.length % 4), Math.ceil(maxBytes / 3) * 4);
+  for (let i = 0; i < end; i += 4) {
+    const a = B64_VALUES[data.charCodeAt(i)];
+    const b = B64_VALUES[data.charCodeAt(i + 1)];
+    const c = B64_VALUES[data.charCodeAt(i + 2)];
+    const d = B64_VALUES[data.charCodeAt(i + 3)];
+    if (a < 0 || b < 0) break;
+    out.push((a << 2) | (b >> 4));
+    if (c < 0) break;
+    out.push(((b & 15) << 4) | (c >> 2));
+    if (d < 0) break;
+    out.push(((c & 3) << 6) | d);
+  }
+  return out;
+}
+
+// Type from the magic bytes, plus width and height where the header says so.
+function sniffImage(bytes) {
+  const b = (i) => (i < bytes.length ? bytes[i] : -1);
+  const ascii = (i, n) => String.fromCharCode(...bytes.slice(i, i + n));
+  if (b(0) === 0x89 && ascii(1, 3) === "PNG") {
+    const be32 = (i) => ((b(i) << 24) >>> 0) + (b(i + 1) << 16) + (b(i + 2) << 8) + b(i + 3);
+    return { mime: "image/png", width: bytes.length >= 24 ? be32(16) : null, height: bytes.length >= 24 ? be32(20) : null };
+  }
+  if (ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP") {
+    const kind = ascii(12, 4);
+    if (kind === "VP8 " && bytes.length >= 30) return { mime: "image/webp", width: (b(26) | (b(27) << 8)) & 0x3fff, height: (b(28) | (b(29) << 8)) & 0x3fff };
+    if (kind === "VP8L" && bytes.length >= 25) return { mime: "image/webp", width: 1 + (b(21) | ((b(22) & 0x3f) << 8)), height: 1 + ((b(22) >> 6) | (b(23) << 2) | ((b(24) & 0x0f) << 10)) };
+    if (kind === "VP8X" && bytes.length >= 30) return { mime: "image/webp", width: 1 + (b(24) | (b(25) << 8) | (b(26) << 16)), height: 1 + (b(27) | (b(28) << 8) | (b(29) << 16)) };
+    return { mime: "image/webp", width: null, height: null };
+  }
+  if (b(0) === 0xff && b(1) === 0xd8 && b(2) === 0xff) {
+    // Walk the segments to the frame header; give up quietly past the decoded head.
+    let i = 2;
+    while (i + 9 < bytes.length && b(i) === 0xff) {
+      const marker = b(i + 1);
+      if (marker === 0xff) { i++; continue; }
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
+        return { mime: "image/jpeg", width: (b(i + 7) << 8) | b(i + 8), height: (b(i + 5) << 8) | b(i + 6) };
+      }
+      if (marker === 0xd9 || marker === 0xda) break;
+      i += 2 + ((b(i + 2) << 8) | b(i + 3));
+    }
+    return { mime: "image/jpeg", width: null, height: null };
+  }
+  return null;
+}
+
+// After the payload is clean: type check, the data URL, its size limit.
+function finishImage(declared, data) {
+  checkBase64Padding(data);
+  const sniffed = sniffImage(base64Head(data, 8192));
+  if (!sniffed) throw new Error("is not a JPEG, PNG or WebP image (its first bytes say otherwise)");
+  if (declared && declared !== sniffed.mime) throw new Error(`is declared as ${declared} but its bytes are ${sniffed.mime}`);
+  const dataUrl = `data:${sniffed.mime};base64,${data}`;
+  if (dataUrl.length > MAX_IMAGE_CHARS) throw new Error(`${dataUrl.length} characters as a data URL, Beanie keeps at most ${MAX_IMAGE_CHARS} - ${shrinkHint()}`);
+  const warnings = [];
+  if (sniffed.width && sniffed.height && Math.max(sniffed.width, sniffed.height) > BEANIE_THUMB_EDGE) {
+    warnings.push(`The photo is ${sniffed.width}x${sniffed.height} px; Beanie's own thumbnails are at most ${BEANIE_THUMB_EDGE} px. It is stored as sent.`);
+  }
+  return { dataUrl, mime: sniffed.mime, chars: dataUrl.length, bytes: Math.floor(data.length / 4) * 3 - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0), width: sniffed.width, height: sniffed.height, warnings };
+}
+
 // ============================================================ 10 slicer
 
 // Tool failures the caller should read: returned as isError results.
@@ -1572,7 +1738,7 @@ function createSlicer(deps, label) {
   function close() {
     const d = deps.now() - sliceStart;
     slices++;
-    const key = stageName.replace(/\/[0-9a-f-]{36}$/, "/<id>");
+    const key = stageName.replace(/\/[0-9a-f-]{36}(?=\/|$)/g, "/<id>");
     if (!(key in stages) || d > stages[key]) stages[key] = d;
     if (d > maxSlice) { maxSlice = d; maxStage = stageName; }
     if (d > SLICE_CEILING_MS) over.push(`${stageName} ${d} ms`);
@@ -1783,8 +1949,25 @@ const TOOLS = [
   {
     name: "update_bean",
     kind: "write",
-    description: "Change fields of a bean (same fields as create_bean).",
+    description: "Change fields of a bean (same fields as create_bean). Name, icon and photo as Beanie shows them go through set_bean_appearance.",
     inputSchema: { type: "object", properties: { id: { type: "string" }, fields: { type: "object" } }, required: ["id", "fields"], additionalProperties: false },
+  },
+  {
+    name: "set_bean_appearance",
+    kind: "write",
+    description: "Set how Beanie shows a coffee: display name, icon and photo (stored on the bean, so every batch of it looks the same). Give only what changes. image: a data URL (data:image/jpeg;base64,...) or bare base64 of a JPEG, PNG or WebP, at most 150,000 characters - the plugin cannot shrink images, so make a thumbnail of at most 480 px (JPEG quality about 0.8) first, as Beanie does. Sending an image switches Beanie to the photo, image null removes it and switches to the icon, choosing an icon switches to the icon; mode overrides that. Read back after writing. Refused while the machine is busy.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "bean id, as list_beans returns it" },
+        display_name: { type: ["string", "null"], description: "shown instead of roaster/bean; null or empty clears it" },
+        icon: { type: ["string", "null"], enum: [...COFFEE_ICONS, null], description: "null lets Beanie pick one" },
+        image: { type: ["string", "null"], description: "data URL or base64 of the photo; null removes it" },
+        mode: { enum: ["icon", "photo"], description: "which of the two Beanie shows" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
   },
   {
     name: "create_batch",
@@ -2039,7 +2222,10 @@ function createTools(deps, state) {
       const nowMs = deps.now();
       const withArchived = !!args.include_archived;
       const byBean = new Map();
+      const allByBean = new Map();
       for (const b of batches) {
+        if (!allByBean.has(b.beanId)) allByBean.set(b.beanId, []);
+        allByBean.get(b.beanId).push(b);
         if (!withArchived && b.archived) continue;
         if (!byBean.has(b.beanId)) byBean.set(b.beanId, []);
         const ages = batchAges(b, nowMs);
@@ -2061,6 +2247,8 @@ function createTools(deps, state) {
         for (const k of ["country", "region", "producer", "processing", "species"]) if (bean[k]) entry[k] = bean[k];
         if (bean.decaf) entry.decaf = true;
         if (bean.archived) entry.archived = true;
+        const appearance = appearancePublic(beanAppearanceOf(bean, allByBean.get(bean.id)));
+        if (appearance) entry.appearance = appearance;
         entry.batches = byBean.get(bean.id) || [];
         out.push(entry);
       }
@@ -2171,6 +2359,77 @@ function createTools(deps, state) {
       return Object.assign({ id }, writeOutcome(payload, before, after));
     },
 
+    async set_bean_appearance(args, slicer) {
+      const id = requireString(args.id, "id");
+      if (!["display_name", "icon", "image", "mode"].some((k) => k in args)) {
+        throw ToolError("Nothing to change - give display_name, icon, image or mode.");
+      }
+      await decaid.guard(slicer);
+      const patch = {};
+      const problems = [];
+      if ("display_name" in args) {
+        const v = args.display_name;
+        if (v === null || (typeof v === "string" && !v.trim())) patch.displayName = null;
+        else if (typeof v !== "string") problems.push("display_name: text or null is expected");
+        else if (v.trim().length > MAX_DISPLAY_NAME_CHARS) problems.push(`display_name: ${v.trim().length} characters, at most ${MAX_DISPLAY_NAME_CHARS} allowed`);
+        else patch.displayName = v.trim();
+      }
+      if ("icon" in args) {
+        if (args.icon === null || COFFEE_ICONS.includes(args.icon)) patch.icon = args.icon;
+        else problems.push(`icon: ${JSON.stringify(args.icon)} is not one of Beanie's icons (${COFFEE_ICONS.join(", ")}) or null`);
+      }
+      if ("mode" in args && !["icon", "photo"].includes(args.mode)) problems.push('mode: "icon" or "photo" is expected');
+      let photo = null;
+      if ("image" in args) {
+        if (args.image === null) patch.image = null;
+        else {
+          try {
+            const { declared, data } = splitImage(args.image);
+            const pieces = [];
+            for (let i = 0; i < data.length; i += IMAGE_CHUNK_CHARS) {
+              pieces.push(await slicer.run("image check", () => cleanBase64Chunk(data.slice(i, i + IMAGE_CHUNK_CHARS))));
+            }
+            photo = await slicer.run("image header", () => finishImage(declared, pieces.join("")));
+            patch.image = photo.dataUrl;
+          } catch (e) {
+            if (e && e.isDeadline) throw e;
+            problems.push(`image: ${e.message}`);
+          }
+        }
+      }
+      if (problems.length) throw ToolError(problems.join("; "));
+      // Beanie's own switches: a new photo shows it, removing it or picking
+      // an icon shows the icon. An explicit mode wins.
+      if ("mode" in args) patch.appearanceMode = args.mode;
+      else if ("image" in args) patch.appearanceMode = patch.image ? "photo" : "icon";
+      else if ("icon" in args) patch.appearanceMode = "icon";
+
+      const bean = await decaid.ok(slicer, "GET", `/api/v1/beans/${encodeURIComponent(id)}`, undefined, `bean ${id}`);
+      const batches = (await decaid.ok(slicer, "GET", `/api/v1/beans/${encodeURIComponent(id)}/batches`)) || [];
+      const before = beanAppearanceOf(bean, batches);
+      // As Beanie's beanAppearanceExtras: explicit nulls, so that clearing a
+      // field also overrides an older batch-level value.
+      const next = Object.assign({ displayName: null, icon: null, image: null }, before, patch);
+      delete next.shortcutLabel;
+      if (next.appearanceMode === "photo" && !savedImage(next.image)) {
+        throw ToolError("mode photo: this coffee has no saved photo - send image as well.");
+      }
+      // Decaid replaces extras whole: keep every other app's keys.
+      const extras = Object.assign({}, plainRecord(bean.extras), { beanie: next });
+      await decaid.guard(slicer);
+      await decaid.ok(slicer, "PUT", `/api/v1/beans/${encodeURIComponent(id)}`, { extras }, `bean ${id}`);
+      const after = await decaid.ok(slicer, "GET", `/api/v1/beans/${encodeURIComponent(id)}`, undefined, `bean ${id}`);
+      const afterAppearance = plainRecord(after && after.extras && after.extras.beanie);
+      const out = Object.assign({ id }, writeOutcome(patch, before, afterAppearance));
+      for (const side of [out.before, out.after]) if (side && "image" in side) side.image = imageBrief(side.image);
+      out.appearance = appearancePublic(afterAppearance);
+      if (photo) {
+        out.photo = { mime: photo.mime, bytes: photo.bytes, chars: photo.chars, width: photo.width, height: photo.height };
+        if (photo.warnings.length) out.warnings = photo.warnings;
+      }
+      return out;
+    },
+
     async create_batch(args, slicer) {
       const beanId = requireString(args.bean_id, "bean_id");
       await decaid.guard(slicer);
@@ -2238,7 +2497,7 @@ function createTools(deps, state) {
 // ============================================================ 13 mcp
 
 const PLUGIN_ID = "decaid-mcp.reaplugin";
-const PLUGIN_VERSION = "0.1.0";
+const PLUGIN_VERSION = "0.2.0";
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"];
 
 const INSTRUCTIONS = [
@@ -2254,6 +2513,7 @@ const INSTRUCTIONS = [
   "profile_compliance: deviation from the profile's own targets, judged only where that channel is held; phases follow the machine's profile frames.",
   "RATINGS are on the tablet's scale (rating_scale 0-100 or 0-10, detected automatically). On 0-100, values 1-10 are refused when writing.",
   "FROST: batches carry frost data in Beanie's event list and DYE2's date fields. Events win when reading; writes update both. active_age_days subtracts frozen time.",
+  "APPEARANCE: Beanie shows a coffee with a display name and an icon or a photo (bean.extras.beanie, the same for every batch). list_beans says whether a photo is shown; set_bean_appearance changes it. Photos must arrive as a thumbnail of about 480 px (at most 150,000 characters as a data URL): the plugin cannot shrink them.",
   "stats uses list metadata only and has no shot time; get_shot and compare_shots have it (duration_s).",
 ].join("\n");
 
@@ -2369,6 +2629,7 @@ createPlugin.internals = {
   shotSummary, profileSummary, profileBrief, profileContentKey, profileNotice, isNative,
   statsRow, isRealShot, summarise, parsePeriod, localIso, sameSetting,
   eventsOf, frostOf, batchAges, frostWrite, validateFields, writeOutcome, sameValue,
+  COFFEE_ICONS, MAX_IMAGE_CHARS, beanAppearanceOf, appearancePublic, splitImage, cleanBase64Chunk, finishImage, sniffImage, base64Head,
   createSlicer, createTools, createMcp, TOOLS, BUSY_STATES, INSTRUCTIONS,
   SLICE_TARGET_MS, SLICE_CEILING_MS, TOOL_DEADLINE_MS, PLUGIN_VERSION,
 };

@@ -91,6 +91,10 @@ export function fakeDecaid(options = {}) {
       if (method === "GET") return [200, bean];
       if (method === "PUT") { Object.assign(bean, body); return [200, bean]; }
     }
+    if ((m = /^\/api\/v1\/beans\/([^/]+)\/batches$/.exec(p)) && method === "GET") {
+      const beanId = decodeURIComponent(m[1]);
+      return [200, [...store.batches.values()].filter((b) => b.beanId === beanId)];
+    }
     if ((m = /^\/api\/v1\/beans\/([^/]+)\/batches$/.exec(p)) && method === "POST") {
       const batch = { id: newId(), beanId: decodeURIComponent(m[1]), frozen: false, archived: false, ...body };
       store.batches.set(batch.id, batch);

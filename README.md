@@ -4,7 +4,8 @@ An [MCP](https://modelcontextprotocol.io) server that runs **inside Decaid**, th
 tablet app for the Decent Espresso DE1, as a plugin. Claude (Claude Code, Claude
 Desktop or any MCP client) can then read your shots, diagnose them, compare
 them and summarise periods. It can also rate shots, keep notes, adjust the
-workflow and manage beans and batches.
+workflow, manage beans and batches, and set the name, icon and photo Beanie
+shows for a coffee.
 
 You need no server, no Docker and no database. Decaid is the only store, and
 every answer is read live from it.
@@ -18,12 +19,13 @@ every answer is read live from it.
 | `get_shot` | One shot with full diagnostics (see below), curve shape, profile summary; the raw curve on request |
 | `compare_shots` | 2-4 shots side by side, with deltas and a notice when the profiles differ |
 | `stats` | A period (for example `30d`, `4w`, or since a date): counts, dose, yield, ratio, grind settings per bean, ratings, top beans and profiles, batch usage |
-| `list_beans` | Beans with their batches, roast age and active age (freezer time subtracted) |
+| `list_beans` | Beans with their batches, roast age and active age (freezer time subtracted), and how Beanie shows them (name, icon, photo) |
 | `get_batch` | One batch with its frost history and latest shots |
 | `get_workflow` | What is set up right now: dose, yield, grind, batch, profile summary |
 | `update_shot` | Rating (0-100 or 0-10, detected automatically) and notes |
 | `set_workflow` | Grind setting, target dose, target yield, batch |
 | `create_bean`, `update_bean` | Beans |
+| `set_bean_appearance` | Beanie's display name, icon and photo of a coffee |
 | `create_batch`, `update_batch` | Batches, including freezing and thawing |
 
 **Diagnostics per shot:**
@@ -152,6 +154,29 @@ Decaid's unauthenticated API answers next to it anyway.
   as a whole, so the plugin merges first.
 - **Workflow batch.** Setting a batch also writes the coffee name and roaster.
   Decaid does not check that a batch exists, so the plugin does.
+- **Coffee photos** (Beanie 0.3.11 and later). Beanie keeps a coffee's display
+  name, icon and photo in the bean's `extras.beanie`, so every batch of it
+  looks the same. `set_bean_appearance` writes the same object the way Beanie
+  does, and keeps other apps' keys in `extras`:
+  - Sending a photo switches Beanie to the photo. Removing it, or choosing an
+    icon, switches to the icon, and the photo stays saved for later. `mode`
+    overrides both.
+  - The photo is sent as a data URL or bare base64 (JPEG, PNG or WebP), at
+    most 150,000 characters, which is Beanie's own limit.
+  - **The plugin cannot shrink images** (the plugin runtime has no canvas).
+    Make a thumbnail first, as Beanie does: at most 480 px on the longest
+    edge, JPEG quality about 0.8. That is typically 20-60 kB. Claude Code can
+    do this from a local file with a short script (Pillow, ImageMagick or
+    .NET `System.Drawing`) before calling the tool.
+  - A photo is checked in pieces (alphabet, padding, type from the first
+    bytes, size from the header) before anything is written. Results never
+    echo the image, only its type and size.
+  - `list_beans` reports `photo: "shown"` or `"saved, icon shown"` and does
+    not send image data. Every saved photo still travels in Decaid's bean
+    list, which the plugin parses in one piece. That costs a few
+    milliseconds per photo on the tablet (estimated, not measured there).
+- **Decaid versions.** Built against 0.8.6. Every read tool and the photo
+  writes were checked against 0.9.3.
 - **Limits of Decaid 0.8.6:**
   - requests up to 1 MiB;
   - every call must finish within 30 s (the plugin stops itself at 25 s);
